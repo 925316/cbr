@@ -1,0 +1,23 @@
+# IDE
+.vs/
+.vscode/*
+!.vscode/launch.json
+.cache/
+.idea/*
+cmake-build-debug-visual-studio/*
+cmake-build-release-visual-studio/*
+cmake-build-relwithdebinfo-visual-studio/*
+
+# sln cmake
+sln/
+
+# output directory
+build/
+out/
+__pycache__/
+
+# precompiled headers
+*.ipch
+*.gch
+*.pch
+*.pyc
