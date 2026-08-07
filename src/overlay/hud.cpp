@@ -11,7 +11,7 @@ namespace cbr::overlay
 {
 	namespace
 	{
-		constexpr wchar_t hud_class_name[] = L"CbrHudWindow";
+		constexpr wchar_t hud_class_name[] = L"cbr_hud_window";
 		constexpr int hud_margin           = 18;
 
 		LRESULT CALLBACK hud_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
@@ -97,6 +97,7 @@ namespace cbr::overlay
 	{
 		m_category = std::move(category);
 		m_behavior = std::move(behavior);
+		m_finished = false; // a new task started
 	}
 
 	void hud::set_timer_text(std::string text)
@@ -104,11 +105,17 @@ namespace cbr::overlay
 		m_timer_text = std::move(text);
 	}
 
+	void hud::set_finished()
+	{
+		m_finished = true; // keep category + timer on the finished line
+	}
+
 	void hud::clear_running_state()
 	{
 		m_category.clear();
 		m_behavior.clear();
 		m_timer_text.clear();
+		m_finished = false;
 	}
 
 	bool hud::draw_frame()
@@ -196,10 +203,11 @@ namespace cbr::overlay
 
 	void hud::draw_status_line(ImFont* status_font, ImFont* timer_font)
 	{
-		const bool running  = !m_behavior.empty();
-		const bool finished = !running && !m_timer_text.empty();
+		const bool idle     = m_category.empty() && m_behavior.empty() && m_timer_text.empty();
+		const bool finished = m_finished; // finished line locked: "N/A <category> <timer>"
+		const bool running  = !idle && !finished;
 
-		if (m_category.empty() && m_behavior.empty() && m_timer_text.empty())
+		if (idle)
 		{
 			// Idle: "N/A F5"
 			ImGui::TextColored(ImVec4(210.0f / 255.0f, 220.0f / 255.0f, 230.0f / 255.0f, 1.0f), "N/A");
@@ -210,9 +218,12 @@ namespace cbr::overlay
 		}
 		else if (running)
 		{
+			// Running: "<category> <behavior?> <timer>"; behavior code is omitted
+			// until modules define it.
 			ImGui::TextColored(ImVec4(210.0f / 255.0f, 220.0f / 255.0f, 230.0f / 255.0f, 1.0f),
-			    "%s %s",
+			    "%s%s%s",
 			    m_category.c_str(),
+			    m_behavior.empty() ? "" : " ",
 			    m_behavior.c_str());
 			if (timer_font)
 			{
@@ -222,8 +233,9 @@ namespace cbr::overlay
 				ImGui::PopFont();
 			}
 		}
-		else if (finished)
+		else
 		{
+			// Finished: "N/A <category> <timer>"
 			ImGui::TextColored(ImVec4(210.0f / 255.0f, 220.0f / 255.0f, 230.0f / 255.0f, 1.0f), "N/A %s", m_category.c_str());
 			if (timer_font)
 			{

@@ -187,6 +187,8 @@ namespace cbr::overlay
 
 	void window_manager::notify_hotkey()
 	{
+		// Both channels gate on try_acquire_press() before calling this, so the
+		// callback fires exactly once per physical press.
 		if (m_hotkey_callback)
 		{
 			m_hotkey_callback();

@@ -3,6 +3,7 @@
 #ifndef NDEBUG
 	#include <cstdarg>
 	#include <cstdio>
+	#include <mutex>
 	#include <windows.h>
 #endif
 
@@ -15,6 +16,7 @@ namespace cbr::core
 		GetModuleFileNameW(nullptr, path, MAX_PATH);
 		wcscpy_s(wcsrchr(path, L'.'), MAX_PATH - static_cast<size_t>(wcsrchr(path, L'.') - path), L".log");
 		m_file = _wfopen(path, L"w");
+		m_mutex = new std::mutex;
 		if (!AttachConsole(ATTACH_PARENT_PROCESS))
 		{
 			AllocConsole();
@@ -38,18 +40,22 @@ namespace cbr::core
 		{
 			std::fclose(static_cast<FILE*>(m_file));
 		}
+		delete static_cast<std::mutex*>(m_mutex);
 #endif
 	}
 
 	void logger::log(const std::string& text)
 	{
 #ifndef NDEBUG
+		std::lock_guard<std::mutex> lock(*static_cast<std::mutex*>(m_mutex));
 		if (m_file)
 		{
+			write_timestamp(static_cast<FILE*>(m_file));
 			std::fprintf(static_cast<FILE*>(m_file), "%s\n", text.c_str());
 			std::fflush(static_cast<FILE*>(m_file));
 		}
 		// Mirror to the console window so a terminal launch shows the log live.
+		write_timestamp(stdout);
 		std::fprintf(stdout, "%s\n", text.c_str());
 		std::fflush(stdout);
 #endif
@@ -59,8 +65,10 @@ namespace cbr::core
 #ifndef NDEBUG
 		va_list args;
 		va_start(args, format);
+		std::lock_guard<std::mutex> lock(*static_cast<std::mutex*>(m_mutex));
 		if (m_file)
 		{
+			write_timestamp(static_cast<FILE*>(m_file));
 			std::vfprintf(static_cast<FILE*>(m_file), format, args);
 			std::fputc('\n', static_cast<FILE*>(m_file));
 			std::fflush(static_cast<FILE*>(m_file));
@@ -68,10 +76,20 @@ namespace cbr::core
 		// Mirror to the console window; the file version already consumed args.
 		va_end(args);
 		va_start(args, format);
+		write_timestamp(stdout);
 		std::vfprintf(stdout, format, args);
 		std::fputc('\n', stdout);
 		std::fflush(stdout);
 		va_end(args);
+#endif
+	}
+
+	void logger::write_timestamp(void* file_stream)
+	{
+#ifndef NDEBUG
+		SYSTEMTIME st{};
+		GetLocalTime(&st);
+		std::fprintf(static_cast<FILE*>(file_stream), "[%02u:%02u:%02u.%03u] ", st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
 #endif
 	}
 }

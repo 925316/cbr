@@ -1,8 +1,16 @@
+#include "core/activity_registry.hpp"
 #include "core/dispatcher.hpp"
 #include "core/logger.hpp"
+#include "core/overlay_preferences.hpp"
+#include "core/overlay_state_store.hpp"
+#include "core/runtime_control.hpp"
+#include "core/screen_capture.hpp"
+#include "core/session_runner.hpp"
 #include "overlay/window_manager.hpp"
 
+#include <cstdio>
 #include <d3d11.h>
+#include <string>
 #include <windows.h>
 
 namespace
@@ -33,7 +41,52 @@ namespace
 		}
 		return nullptr;
 	}
-}
+
+	// "16.3s" / "2.6s" / "0.4s".
+	std::string format_run_elapsed(DWORD elapsed_ms)
+	{
+		char buffer[32]{};
+		std::snprintf(buffer, sizeof(buffer), "%.1fs", static_cast<double>(elapsed_ms) / 1000.0);
+		return buffer;
+	}
+
+	// HUD state driven by the worker's status text:
+	//   "detect"  -> identifying, no category yet
+	//   "A1".."A5"-> a module won detection
+	//   "idle"    -> session over, keep the finished line
+	//   "detect"  -> identifying, no category yet
+	//   "A1".."A5"-> a module won detection
+	//   "idle"    -> session over, keep the finished line
+	void apply_status_to_hud(cbr::overlay::window_manager& windows, const std::string& status, DWORD& run_start_tick, bool& timer_running)
+	{
+		if (status == "idle")
+		{
+			// A real session ran (category != "N/A"): lock the finished line.
+			// Detection timeout with nothing found: return to the idle line.
+			if (windows.hud_window().has_category())
+			{
+				windows.hud_window().set_finished();
+			}
+			else
+			{
+				windows.hud_window().clear_running_state();
+			}
+			timer_running = false;
+			return;
+		}
+		if (status == "detect")
+		{
+			run_start_tick = GetTickCount();
+			timer_running  = true;
+			windows.hud_window().set_status("N/A", "");
+			windows.hud_window().set_timer_text("0.0s");
+			return;
+		}
+		// "A1".."A5": category landed; keep the run start (elapsed includes detection).
+		windows.hud_window().set_status(status, "");
+		timer_running = true;
+	}
+} // namespace
 
 int main()
 {
@@ -47,6 +100,8 @@ int main()
 		return 1;
 	}
 
+	// Object creation order: infrastructure before windows.
+	cbr::core::screen_capture capture;
 	cbr::core::dispatcher dispatcher;
 	dispatcher.set_ui_thread_id(GetCurrentThreadId());
 
@@ -58,27 +113,32 @@ int main()
 		return 1;
 	}
 
+	cbr::core::activity_registry registry; // no modules yet; five activities land in milestone 2+
+	cbr::core::runtime_control runtime;
+	cbr::core::overlay_preferences preferences;
+	cbr::core::overlay_state_store overlay_store;
+	cbr::core::session_runner runner(capture, registry, runtime, dispatcher, &logger);
+
 	// Channel one: thread-level RegisterHotKey; WM_HOTKEY lands on this thread's queue.
 	if (!windows.hotkeys().apply())
 	{
 		logger.log("hotkey registration failed");
 	}
 
-	// Temporary hotkey action until session_runner lands: toggle a demo status.
-	// Replaced by runtime start/stop once the worker exists.
-	windows.set_hotkey_callback([&windows] {
-		static bool running = false;
-		running             = !running;
-		if (running)
+	// F5 toggles the session: start the worker, or stop it while running.
+	windows.set_hotkey_callback([&runner] {
+		if (runner.running())
 		{
-			windows.hud_window().set_status("A1", "SE");
-			windows.hud_window().set_timer_text("0.0s");
+			runner.request_stop();
 		}
 		else
 		{
-			windows.hud_window().clear_running_state();
+			runner.start();
 		}
 	});
+
+	DWORD run_start_tick = 0;
+	bool timer_running   = false;
 
 	MSG message{};
 	bool done       = false;
@@ -96,12 +156,22 @@ int main()
 			}
 			if (message.message == WM_HOTKEY && message.wParam == cbr::overlay::g_hotkey_id)
 			{
-				windows.notify_hotkey();
+				// Channel one: acquire the shared press latch. If the poll channel
+				// already claimed this press this frame, do not re-fire.
+				if (windows.hotkeys().try_acquire_press())
+				{
+					windows.notify_hotkey();
+				}
 				continue;
 			}
 			if (message.message == cbr::core::dispatcher::status_message)
 			{
 				windows.handle_status_message(message.wParam, message.lParam);
+				const std::string status = dispatcher.take_status();
+				if (!status.empty())
+				{
+					apply_status_to_hud(windows, status, run_start_tick, timer_running);
+				}
 				continue;
 			}
 			TranslateMessage(&message);
@@ -123,12 +193,20 @@ int main()
 			}
 		}
 
+		// Update the running timer text every frame while a session is live.
+		if (timer_running)
+		{
+			windows.hud_window().set_timer_text(format_run_elapsed(GetTickCount() - run_start_tick));
+		}
+
 		windows.sync_overlay_to_game_window();
 		windows.overlay().draw_frame(); // transparent frame keeps the overlay click-through
 		windows.hud_window().draw_frame();
 		Sleep(1); // vsync already limits the pace; avoid busy-waiting
 	}
 
+	// Destruction order: stop the worker before destroying windows.
+	runner.stop_and_join();
 	windows.destroy_all();
 	device->Release();
 	logger.log("cbr exited");
