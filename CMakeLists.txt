@@ -58,7 +58,7 @@ file(GLOB_RECURSE SRC_MAIN
     "${SRC_DIR}/**.cxx"
 )
 
-add_executable(${PROJECT_NAME} WIN32 ${SRC_MAIN})
+add_executable(${PROJECT_NAME} ${SRC_MAIN})
 source_group(TREE ${SRC_DIR} PREFIX "src" FILES ${SRC_MAIN})
 
 target_include_directories(${PROJECT_NAME} PRIVATE "${SRC_DIR}")
@@ -72,9 +72,16 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 )
 
 target_link_libraries(${PROJECT_NAME} PRIVATE
-    imgui d3d11 dxgi user32 gdi32 shell32 dwmapi winmm
+	imgui d3d11 dxgi user32 gdi32 shell32 dwmapi winmm dcomp
 )
 
 if(MSVC)
-    target_compile_options(${PROJECT_NAME} PRIVATE /EHsc)
+	target_compile_options(${PROJECT_NAME} PRIVATE /EHsc)
+endif()
+
+# Console subsystem so a terminal window opens on launch; main() entry works.
+if(MSVC)
+	target_link_options(${PROJECT_NAME} PRIVATE
+		/SUBSYSTEM:CONSOLE
+	)
 endif()

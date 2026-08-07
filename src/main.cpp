@@ -1,58 +1,136 @@
-#include <string>
+#include "core/dispatcher.hpp"
+#include "core/logger.hpp"
+#include "overlay/window_manager.hpp"
+
+#include <d3d11.h>
 #include <windows.h>
 
 namespace
 {
-	constexpr wchar_t window_class_name[] = L"CbrWindow";
-	constexpr wchar_t window_title[]      = L"cbr";
+	// Poll fallback channel interval; hotkeys are also registered at thread
+	// level so WM_HOTKEY arrives on this thread's queue without any window.
+	constexpr UINT poll_interval_ms = 100;
 
-	LRESULT CALLBACK window_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+	ID3D11Device* create_d3d11_device()
 	{
-		switch (message)
+		ID3D11Device* device             = nullptr;
+		UINT flags                       = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
+		const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+		for (const D3D_FEATURE_LEVEL level : levels)
 		{
-		case WM_DESTROY: PostQuitMessage(0); return 0;
-		case WM_PAINT:
+			if (SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, &level, 1, D3D11_SDK_VERSION, &device, nullptr, nullptr)))
+			{
+				return device;
+			}
+		}
+		// Fall back to the WARP software rasterizer (mirrors the imgui example).
+		for (const D3D_FEATURE_LEVEL level : levels)
 		{
-			PAINTSTRUCT ps;
-			HDC dc                  = BeginPaint(hwnd, &ps);
-			const std::wstring text = L"cbr skeleton";
-			RECT rect{};
-			GetClientRect(hwnd, &rect);
-			DrawTextW(dc, text.c_str(), -1, &rect, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-			EndPaint(hwnd, &ps);
-			return 0;
+			if (SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, &level, 1, D3D11_SDK_VERSION, &device, nullptr, nullptr)))
+			{
+				return device;
+			}
 		}
-		default: break;
-		}
-		return DefWindowProcW(hwnd, message, wparam, lparam);
+		return nullptr;
 	}
-} // namespace
+}
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command)
+int main()
 {
-	WNDCLASSEXW window_class{};
-	window_class.cbSize        = sizeof(window_class);
-	window_class.lpfnWndProc   = window_proc;
-	window_class.hInstance     = instance;
-	window_class.lpszClassName = window_class_name;
-	if (!RegisterClassExW(&window_class))
+	cbr::core::logger logger;
+	logger.log("cbr starting");
+
+	ID3D11Device* device = create_d3d11_device();
+	if (!device)
 	{
+		logger.log("D3D11 device creation failed");
 		return 1;
 	}
 
-	HWND hwnd = CreateWindowExW(0, window_class_name, window_title, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 360, 120, nullptr, nullptr, instance, nullptr);
-	if (!hwnd)
+	cbr::core::dispatcher dispatcher;
+	dispatcher.set_ui_thread_id(GetCurrentThreadId());
+
+	cbr::overlay::window_manager windows(device, dispatcher, &logger);
+	if (!windows.create_all(GetModuleHandle(nullptr)))
 	{
+		logger.log("window creation failed");
+		device->Release();
 		return 1;
 	}
 
-	ShowWindow(hwnd, show_command);
+	// Channel one: thread-level RegisterHotKey; WM_HOTKEY lands on this thread's queue.
+	if (!windows.hotkeys().apply())
+	{
+		logger.log("hotkey registration failed");
+	}
+
+	// Temporary hotkey action until session_runner lands: toggle a demo status.
+	// Replaced by runtime start/stop once the worker exists.
+	windows.set_hotkey_callback([&windows] {
+		static bool running = false;
+		running             = !running;
+		if (running)
+		{
+			windows.hud_window().set_status("A1", "SE");
+			windows.hud_window().set_timer_text("0.0s");
+		}
+		else
+		{
+			windows.hud_window().clear_running_state();
+		}
+	});
 
 	MSG message{};
-	while (GetMessageW(&message, nullptr, 0, 0) > 0)
+	bool done       = false;
+	DWORD last_poll = GetTickCount();
+	while (!done)
 	{
-		TranslateMessage(&message);
-		DispatchMessageW(&message);
+		// Drain messages; WM_HOTKEY (hwnd == nullptr) and WM_APP+1 status
+		// payloads arrive on the UI thread queue, not on any window.
+		while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+		{
+			if (message.message == WM_QUIT)
+			{
+				done = true;
+				break;
+			}
+			if (message.message == WM_HOTKEY && message.wParam == cbr::overlay::g_hotkey_id)
+			{
+				windows.notify_hotkey();
+				continue;
+			}
+			if (message.message == cbr::core::dispatcher::status_message)
+			{
+				windows.handle_status_message(message.wParam, message.lParam);
+				continue;
+			}
+			TranslateMessage(&message);
+			DispatchMessageW(&message);
+		}
+		if (done)
+		{
+			break;
+		}
+
+		// Channel two: poll fallback while the game steals WM_HOTKEY.
+		const DWORD now = GetTickCount();
+		if (now - last_poll >= poll_interval_ms)
+		{
+			last_poll = now;
+			if (windows.poll_hotkey_edge())
+			{
+				windows.notify_hotkey();
+			}
+		}
+
+		windows.sync_overlay_to_game_window();
+		windows.overlay().draw_frame(); // transparent frame keeps the overlay click-through
+		windows.hud_window().draw_frame();
+		Sleep(1); // vsync already limits the pace; avoid busy-waiting
 	}
-	return static_cast<int>(message.wParam);
+
+	windows.destroy_all();
+	device->Release();
+	logger.log("cbr exited");
+	return 0;
 }
