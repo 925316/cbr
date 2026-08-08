@@ -14,7 +14,15 @@ namespace cbr::core
 #ifndef NDEBUG
 		wchar_t path[MAX_PATH]{};
 		GetModuleFileNameW(nullptr, path, MAX_PATH);
-		wcscpy_s(wcsrchr(path, L'.'), MAX_PATH - static_cast<size_t>(wcsrchr(path, L'.') - path), L".log");
+		wchar_t* dot = wcsrchr(path, L'.');
+		if (dot)
+		{
+			wcscpy_s(dot, MAX_PATH - static_cast<size_t>(dot - path), L".log");
+		}
+		else
+		{
+			wcscat_s(path, L".log"); // exe name without an extension
+		}
 		m_file  = _wfopen(path, L"w");
 		m_mutex = new std::mutex;
 		if (!AttachConsole(ATTACH_PARENT_PROCESS))

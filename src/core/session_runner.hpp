@@ -37,7 +37,10 @@ namespace cbr::core
 
 	private:
 		void worker_main();
-		void handle_result(session_result result);
+		// Returns true when the session may continue: the game window was re-found
+		// after target_lost and the detection loop should run again. False settles
+		// the session to idle.
+		bool handle_result(session_result result);
 
 		screen_capture& m_capture;
 		activity_registry& m_registry;

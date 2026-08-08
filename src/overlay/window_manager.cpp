@@ -83,21 +83,24 @@ namespace cbr::overlay
 			GetWindowThreadProcessId(window, &pid);
 			wchar_t exe_name[MAX_PATH]{};
 			HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-			if (process)
+			if (!process)
 			{
-				DWORD size = MAX_PATH;
-				if (QueryFullProcessImageNameW(process, 0, exe_name, &size))
-				{
-					const wchar_t* base = wcsrchr(exe_name, L'\\');
-					base                = base ? base + 1 : exe_name;
-					if (!matches_target_exe(base))
-					{
-						CloseHandle(process);
-						return TRUE;
-					}
-				}
-				CloseHandle(process);
+				// Cannot inspect the owning process (access denied): do not treat
+				// the window as a candidate, matches_target_exe must gate every pick.
+				return TRUE;
 			}
+			DWORD size = MAX_PATH;
+			if (QueryFullProcessImageNameW(process, 0, exe_name, &size))
+			{
+				const wchar_t* base = wcsrchr(exe_name, L'\\');
+				base                = base ? base + 1 : exe_name;
+				if (!matches_target_exe(base))
+				{
+					CloseHandle(process);
+					return TRUE;
+				}
+			}
+			CloseHandle(process);
 
 			const LONG_PTR area = static_cast<LONG_PTR>(width) * height;
 			if (!search->found

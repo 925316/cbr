@@ -119,7 +119,10 @@ namespace cbr::core
 				m_status.set_status(category);
 				log_worker(m_log, ("session: running " + category).c_str());
 				const session_result result = selected->run_session();
-				handle_result(result);
+				if (handle_result(result))
+				{
+					continue; // target_lost but the window was re-found; re-enter detection
+				}
 				break;
 			}
 			Sleep(poll_interval_ms);
@@ -134,22 +137,24 @@ namespace cbr::core
 		m_worker_started.store(false); // allow the next hotkey to start a fresh session
 	}
 
-	void session_runner::handle_result(session_result result)
+	bool session_runner::handle_result(session_result result)
 	{
 		if (result != session_result::target_lost)
 		{
-			return; // completed / stopped / timed_out / failed all settle to idle
+			return false; // completed / stopped / timed_out / failed all settle to idle
 		}
 
-		// The game window vanished mid-session: try to re-find it, then idle
-		// regardless (a fresh hotkey starts a new session).
+		// The game window vanished mid-session: try to re-find it. When the
+		// window stays gone (~2.5s), settle to idle and wait for a fresh hotkey;
+		// when it comes back, the detection loop re-runs from the top.
 		for (int attempt = 0; attempt < window_miss_limit && !m_runtime.stop_requested(); ++attempt)
 		{
 			if (m_capture.find_target_window())
 			{
-				return;
+				return true;
 			}
 			Sleep(poll_interval_ms);
 		}
+		return false;
 	}
 } // namespace cbr::core

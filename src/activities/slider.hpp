@@ -28,8 +28,6 @@ namespace cbr::activities
 		{
 			int x1           = 0;
 			int x2           = 0;
-			int top_h        = 0;
-			int bottom_h     = 0;
 			int gap_center_y = 0;
 			int score        = 0;
 		};
@@ -91,23 +89,36 @@ namespace cbr::activities
 
 		// ---- tracking ----
 		std::vector<track_sample> m_history; // capped at 32
+
 		double m_velocity = 0.0;
 
-		// ---- end-to-end latency calibration (lead for press timing) ----
-		// The gap position we see was rendered roughly one end-to-end latency ago;
-		// pressing must lead by that latency, not by the worker frame interval.
-		double m_latency_seconds = 0.060; // default 60ms, recalibrated after each press
-		double m_latency_sample[2]{0.060, 0.060}; // rolling window, newest last
-		int m_latency_sample_count = 1;           // starts with the default as one sample
-		int m_pending_press_bar = -1;             // bar pressed; waiting for bar+1 to confirm
+		double m_velocity_prior = 0.0; // last bar's signed speed; reused on cold start
+
+		double m_worker_frame_ms = 8.0; // last worker capture cadence; lead source (7.6)
+
+		// ---- end-to-end latency calibration (session observability) ----
+		// Measured as press -> next bar visible; used only for hit/miss accounting
+		// and logs. The press lead comes from m_worker_frame_ms (7.6), NOT this.
+
+		double m_latency_seconds = 0.060; // default 60ms; slow EMA after each press
+
+		int m_latency_sample_count = 0; // 0 = not yet calibrated
+
+		int m_pending_press_bar = -1; // bar pressed; waiting for bar+1 to confirm
+
 		std::chrono::steady_clock::time_point m_press_started_at{}; // when Enter was sent
 
 		// ---- deferred one-shot press (mirror of the old project's QueueImmediate) ----
 		bool m_press_scheduled = false;
 		std::chrono::steady_clock::time_point m_press_at{}; // absolute fire time
 
-		// ---- per-frame scratch (avoid reallocations) ----
-		std::vector<int> m_row_yellow_scratch; // reused per line in yellow measurement
+		// ---- hit/miss accounting (session observability) ----
+		int m_press_hits   = 0;
+		int m_press_misses = 0;
+		// ---- debug frame dump (5s trajectory, ~500ms apart) ----
+		int m_dump_seq = 0;
+		std::chrono::steady_clock::time_point m_last_dump_at{};
+		void maybe_dump_frame(const core::frame& f);
 
 		// ---- focused capture (7.4/7.6: only grab the tracking region once locked) ----
 		bool m_has_tracking_region = false;  // valid while geometry is locked

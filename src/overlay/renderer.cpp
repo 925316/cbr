@@ -259,18 +259,14 @@ namespace cbr::overlay
 		{
 			return;
 		}
-		if (m_rtv)
-		{
-			m_rtv->Release();
-			m_rtv = nullptr;
-		}
 		// Flip model: DXGI_FORMAT_UNKNOWN keeps the format from creation.
-		// BufferCount 0 keeps the existing count.
+		// BufferCount 0 keeps the existing count. On failure the old buffers
+		// stay valid, so bail before touching the RTV: keeping m_rtv intact
+		// lets render() keep presenting against the previous size.
 		if (FAILED(m_swap_chain->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height), DXGI_FORMAT_UNKNOWN, 0)))
 		{
-			// Keep rendering against the old back buffer instead of leaving a
-			// null RTV behind; log so the mismatch is visible.
 			logf("renderer: ResizeBuffers(%d,%d) failed", width, height);
+			return;
 		}
 		m_width  = width;
 		m_height = height;
@@ -280,10 +276,20 @@ namespace cbr::overlay
 		{
 			m_dcomp->Commit();
 		}
+		// Recreate the RTV only after both calls succeeded: a partial failure
+		// must never leave m_rtv null (render() would crash).
 		ID3D11Texture2D* back_buffer = nullptr;
 		if (SUCCEEDED(m_swap_chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer))))
 		{
-			m_device->CreateRenderTargetView(back_buffer, nullptr, &m_rtv);
+			ID3D11RenderTargetView* new_rtv = nullptr;
+			if (SUCCEEDED(m_device->CreateRenderTargetView(back_buffer, nullptr, &new_rtv)))
+			{
+				if (m_rtv)
+				{
+					m_rtv->Release();
+				}
+				m_rtv = new_rtv;
+			}
 			back_buffer->Release();
 		}
 	}

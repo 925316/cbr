@@ -222,7 +222,6 @@ namespace cbr::core
 		}
 
 		m_has_client_rect = true;
-		m_has_client_rect = true;
 		m_client_rect     = search.best_rect;
 		return true;
 	}
