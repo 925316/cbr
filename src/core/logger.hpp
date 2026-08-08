@@ -19,7 +19,7 @@ namespace cbr::core
 
 	private:
 		void write_timestamp(void* file_stream);
-		void* m_file = nullptr;  // FILE* kept as void* to avoid <cstdio> in the header
+		void* m_file  = nullptr; // FILE* kept as void* to avoid <cstdio> in the header
 		void* m_mutex = nullptr; // std::mutex kept as void* to avoid <mutex> in the header
 	};
 }

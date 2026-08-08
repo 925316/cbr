@@ -15,7 +15,6 @@ namespace cbr::core
 		void clear_target_window(); // drop the cached window handle
 
 	private:
-		HWND m_window          = nullptr;
 		bool m_has_client_rect = false;
 		RECT m_client_rect{};
 	};

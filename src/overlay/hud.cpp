@@ -147,13 +147,16 @@ namespace cbr::overlay
 		}
 		// Capture while the bubble window is still the current window:
 		// GetWindowSize() after End() returns garbage because the window
-		// stack has already been popped.
-		const ImVec2 content_size = ImGui::GetWindowSize();
+		// stack has already been popped. IsWindowHovered() is equally
+		// context-bound, so grab both before the pop.
+		const ImVec2 content_size  = ImGui::GetWindowSize();
+		const bool   bubble_hovered = ImGui::IsWindowHovered();
 		ImGui::End();
 		ImGui::PopStyleVar(3);
 
+
 		// Drag: move the Win32 window while the bubble is grabbed.
-		if (ImGui::IsWindowHovered() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+		if (bubble_hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
 		{
 			RECT current{};
 			GetWindowRect(m_hwnd, &current);

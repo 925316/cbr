@@ -43,7 +43,7 @@ namespace cbr::overlay
 		// Sets the status line content. category like "A1".."A5" or "N/A".
 		void set_status(std::string category, std::string behavior);
 		void set_timer_text(std::string text);
-		void set_finished();           // lock the finished line (keeps category + timer)
+		void set_finished(); // lock the finished line (keeps category + timer)
 		void clear_running_state();
 
 		// Whether a real module category ("A1".."A5", not "N/A") is set.
@@ -51,6 +51,7 @@ namespace cbr::overlay
 		{
 			return !m_category.empty() && m_category != "N/A";
 		}
+
 	private:
 		void draw_status_line(ImFont* status_font, ImFont* timer_font);
 		RECT monitor_rect(HWND hwnd) const;
@@ -61,7 +62,7 @@ namespace cbr::overlay
 		HWND m_hwnd    = nullptr;
 		bool m_created = false;
 
-		cbr::core::logger* m_logger  = nullptr;
+		cbr::core::logger* m_logger = nullptr;
 		std::string m_category;   // "N/A" or "A1".."A5"
 		std::string m_behavior;   // module behavior code, possibly empty
 		std::string m_timer_text; // "1.3s" etc, empty when not timing

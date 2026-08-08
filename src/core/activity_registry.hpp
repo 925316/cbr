@@ -16,13 +16,13 @@ namespace cbr::core
 	class activity_registry
 	{
 	public:
-		activity_registry()                                = default;
-		activity_registry(const activity_registry&)        = delete;
+		activity_registry()                                    = default;
+		activity_registry(const activity_registry&)            = delete;
 		activity_registry& operator=(const activity_registry&) = delete;
 
 		// Constructs an activity in-place with the given context and owns it.
 		// Registration order == detection order (slider -> flashing -> ...).
-		template <typename ActivityT, typename... Args>
+		template<typename ActivityT, typename... Args>
 		ActivityT& add(Args&&... args);
 
 		// Returns the first activity whose detect_active() reports detected,
@@ -38,23 +38,23 @@ namespace cbr::core
 		void hide_all_overlays();
 
 		// Calls fn(ActivityT&) for every registered activity.
-		template <typename Fn>
+		template<typename Fn>
 		void for_each_activity(Fn&& fn);
 
 	private:
 		std::vector<std::unique_ptr<activity>> m_activities;
 	};
 
-	template <typename ActivityT, typename... Args>
+	template<typename ActivityT, typename... Args>
 	ActivityT& activity_registry::add(Args&&... args)
 	{
-		auto instance = std::make_unique<ActivityT>(std::forward<Args>(args)...);
+		auto instance  = std::make_unique<ActivityT>(std::forward<Args>(args)...);
 		ActivityT& ref = *instance;
 		m_activities.push_back(std::move(instance));
 		return ref;
 	}
 
-	template <typename Fn>
+	template<typename Fn>
 	void activity_registry::for_each_activity(Fn&& fn)
 	{
 		for (auto& entry : m_activities)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/overlay_state_store.hpp"
 #include "overlay/renderer.hpp"
 
 #include <d3d11.h>
@@ -10,7 +11,7 @@ namespace cbr::overlay
 	class overlay_window
 	{
 	public:
-		explicit overlay_window(ID3D11Device* device, cbr::core::logger* logger = nullptr);
+		explicit overlay_window(ID3D11Device* device, cbr::core::overlay_state_store* state_store, cbr::core::logger* logger = nullptr);
 		overlay_window(const overlay_window&)            = delete;
 		overlay_window& operator=(const overlay_window&) = delete;
 		~overlay_window();
@@ -39,6 +40,9 @@ namespace cbr::overlay
 
 	private:
 		renderer m_renderer;
-		HWND m_hwnd = nullptr;
+		cbr::core::overlay_state_store* m_state_store = nullptr;
+		cbr::core::logger* m_logger                  = nullptr;
+		HWND m_hwnd                                 = nullptr;
+		DWORD m_last_draw_log_ms                    = 0;
 	};
 }

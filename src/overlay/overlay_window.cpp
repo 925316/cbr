@@ -1,5 +1,9 @@
 #include "overlay/overlay_window.hpp"
 
+#include "core/logger.hpp"
+
+#include <imgui.h>
+
 namespace cbr::overlay
 {
 	namespace
@@ -17,8 +21,10 @@ namespace cbr::overlay
 		}
 	}
 
-	overlay_window::overlay_window(ID3D11Device* device, cbr::core::logger* logger) :
-	    m_renderer(device, logger)
+	overlay_window::overlay_window(ID3D11Device* device, cbr::core::overlay_state_store* state_store, cbr::core::logger* logger) :
+	    m_renderer(device, logger),
+	    m_state_store(state_store),
+	    m_logger(logger)
 	{
 	}
 
@@ -83,13 +89,66 @@ namespace cbr::overlay
 		}
 		return true;
 	}
+
 	bool overlay_window::draw_frame()
 	{
 		if (!m_hwnd)
 		{
 			return false;
 		}
-		m_renderer.present_clear();
+
+		std::vector<cbr::core::overlay_primitive> primitives;
+		const bool has_draw = m_state_store && m_state_store->take(primitives);
+		if (m_logger)
+		{
+			const BOOL visible = IsWindowVisible(m_hwnd);
+			RECT wr{};
+			GetWindowRect(m_hwnd, &wr);
+			const DWORD now_tick = GetTickCount();
+			// Log throttled to one entry per 500ms, only when there is draw data
+			// (the previous expression mixed && and || without parens, so it also
+			// logged every 500ms when nothing was drawn - pure log noise).
+			if (has_draw && !primitives.empty() && now_tick - m_last_draw_log_ms >= 500)
+			{
+				m_logger->logf("overlay draw: take=%d n=%zu visible=%d rect=(%d,%d,%d,%d)", has_draw ? 1 : 0, primitives.size(), visible ? 1 : 0, wr.left, wr.top, wr.right, wr.bottom);
+				m_last_draw_log_ms = now_tick;
+			}
+		}
+		if (!has_draw || primitives.empty())
+		{
+			// Nothing to draw: present a fully transparent frame so DWM
+			// keeps the overlay click-through and the buffer stays clean.
+			m_renderer.present_clear();
+			return true;
+		}
+
+		m_renderer.begin_frame();
+		ImDrawList* draw = ImGui::GetBackgroundDrawList();
+		for (const cbr::core::overlay_primitive& p : primitives)
+		{
+			const ImU32 color = p.color;
+			const ImVec2 a(p.x1, p.y1);
+			const ImVec2 b(p.x2, p.y2);
+			switch (p.kind_)
+			{
+			case cbr::core::overlay_primitive::kind::rect:
+				draw->AddRect(a, b, color, p.rounding, 0, p.thickness);
+				break;
+			case cbr::core::overlay_primitive::kind::rect_filled:
+				draw->AddRectFilled(a, b, color);
+				break;
+			case cbr::core::overlay_primitive::kind::line:
+				draw->AddLine(a, b, color, p.thickness);
+				break;
+			case cbr::core::overlay_primitive::kind::triangle_filled:
+				draw->AddTriangleFilled(a, b, ImVec2(p.x3, p.y3), color);
+				break;
+			case cbr::core::overlay_primitive::kind::text:
+				draw->AddText(m_renderer.status_font(), m_renderer.status_font()->FontSize, a, color, p.text.c_str());
+				break;
+			}
+		}
+		m_renderer.render();
 		return true;
 	}
 }

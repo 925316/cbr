@@ -15,7 +15,7 @@ namespace cbr::core
 		wchar_t path[MAX_PATH]{};
 		GetModuleFileNameW(nullptr, path, MAX_PATH);
 		wcscpy_s(wcsrchr(path, L'.'), MAX_PATH - static_cast<size_t>(wcsrchr(path, L'.') - path), L".log");
-		m_file = _wfopen(path, L"w");
+		m_file  = _wfopen(path, L"w");
 		m_mutex = new std::mutex;
 		if (!AttachConsole(ATTACH_PARENT_PROCESS))
 		{

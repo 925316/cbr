@@ -1,3 +1,5 @@
+#include "activities/common/input_simulator.hpp"
+#include "activities/slider.hpp"
 #include "core/activity_registry.hpp"
 #include "core/dispatcher.hpp"
 #include "core/logger.hpp"
@@ -54,9 +56,6 @@ namespace
 	//   "detect"  -> identifying, no category yet
 	//   "A1".."A5"-> a module won detection
 	//   "idle"    -> session over, keep the finished line
-	//   "detect"  -> identifying, no category yet
-	//   "A1".."A5"-> a module won detection
-	//   "idle"    -> session over, keep the finished line
 	void apply_status_to_hud(cbr::overlay::window_manager& windows, const std::string& status, DWORD& run_start_tick, bool& timer_running)
 	{
 		if (status == "idle")
@@ -90,6 +89,11 @@ namespace
 
 int main()
 {
+	if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+	{
+		SetProcessDPIAware(); // fallback for older builds
+	}
+
 	cbr::core::logger logger;
 	logger.log("cbr starting");
 
@@ -104,8 +108,10 @@ int main()
 	cbr::core::screen_capture capture;
 	cbr::core::dispatcher dispatcher;
 	dispatcher.set_ui_thread_id(GetCurrentThreadId());
+	cbr::core::input_simulator input;
+	cbr::core::overlay_state_store overlay_store;
 
-	cbr::overlay::window_manager windows(device, dispatcher, &logger);
+	cbr::overlay::window_manager windows(device, dispatcher, &overlay_store, &logger);
 	if (!windows.create_all(GetModuleHandle(nullptr)))
 	{
 		logger.log("window creation failed");
@@ -113,10 +119,21 @@ int main()
 		return 1;
 	}
 
-	cbr::core::activity_registry registry; // no modules yet; five activities land in milestone 2+
+	// Registration order == detection order: slider -> flashing -> ... (milestone 2+).
+	cbr::core::activity_registry registry;
 	cbr::core::runtime_control runtime;
 	cbr::core::overlay_preferences preferences;
-	cbr::core::overlay_state_store overlay_store;
+
+	cbr::core::activity_context slider_context;
+	slider_context.capture     = &capture;
+	slider_context.runtime     = &runtime;
+	slider_context.preferences = &preferences;
+	slider_context.log         = &logger;
+	slider_context.sink        = &dispatcher;
+	slider_context.overlay     = &overlay_store;
+	slider_context.input       = &input;
+	registry.add<cbr::activities::slider>(slider_context);
+
 	cbr::core::session_runner runner(capture, registry, runtime, dispatcher, &logger);
 
 	// Channel one: thread-level RegisterHotKey; WM_HOTKEY lands on this thread's queue.

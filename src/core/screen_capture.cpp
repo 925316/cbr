@@ -221,7 +221,7 @@ namespace cbr::core
 			return false;
 		}
 
-		m_window          = search.best;
+		m_has_client_rect = true;
 		m_has_client_rect = true;
 		m_client_rect     = search.best_rect;
 		return true;
@@ -299,7 +299,7 @@ namespace cbr::core
 
 	void screen_capture::clear_target_window()
 	{
-		m_window          = nullptr;
 		m_has_client_rect = false;
+
 	}
 } // namespace cbr::core

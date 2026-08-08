@@ -1,8 +1,8 @@
 #pragma once
 
-#include <windows.h>
 #include <d3d11.h>
 #include <dcomp.h>
+#include <windows.h>
 
 struct ImFont;
 struct ImGuiContext;
@@ -55,19 +55,19 @@ namespace cbr::overlay
 		void release_swap_chain();
 		void logf(const char* format, ...);
 
-		cbr::core::logger* m_logger        = nullptr;
-		ID3D11Device* m_device             = nullptr;
-		ID3D11DeviceContext* m_context     = nullptr;
-		IDXGISwapChain1* m_swap_chain      = nullptr;
-		IDCompositionDevice* m_dcomp       = nullptr;
-		IDCompositionTarget* m_dcomp_tgt   = nullptr;
-		IDCompositionVisual* m_dcomp_vis   = nullptr;
-		ID3D11RenderTargetView* m_rtv      = nullptr;
-		ImGuiContext* m_imgui_ctx          = nullptr;
-		HWND m_hwnd                        = nullptr;
-		ImFont* m_status_font          = nullptr;
-		ImFont* m_timer_font           = nullptr;
-		int m_width                        = 0;
-		int m_height                       = 0;
+		cbr::core::logger* m_logger      = nullptr;
+		ID3D11Device* m_device           = nullptr;
+		ID3D11DeviceContext* m_context   = nullptr;
+		IDXGISwapChain1* m_swap_chain    = nullptr;
+		IDCompositionDevice* m_dcomp     = nullptr;
+		IDCompositionTarget* m_dcomp_tgt = nullptr;
+		IDCompositionVisual* m_dcomp_vis = nullptr;
+		ID3D11RenderTargetView* m_rtv    = nullptr;
+		ImGuiContext* m_imgui_ctx        = nullptr;
+		HWND m_hwnd                      = nullptr;
+		ImFont* m_status_font            = nullptr;
+		ImFont* m_timer_font             = nullptr;
+		int m_width                      = 0;
+		int m_height                     = 0;
 	};
 }

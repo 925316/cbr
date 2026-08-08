@@ -1,10 +1,10 @@
 #include "overlay/window_manager.hpp"
 
-#include <cstdarg>
-#include <tlhelp32.h>
-
 #include "core/dispatcher.hpp"
 #include "core/logger.hpp"
+
+#include <cstdarg>
+#include <tlhelp32.h>
 
 namespace cbr::overlay
 {
@@ -18,6 +18,30 @@ namespace cbr::overlay
 				return false;
 			}
 			return _wcsnicmp(name, L"GTA5", 4) == 0 && _wcsicmp(name + length - 4, L".exe") == 0;
+		}
+
+		bool read_client_rect(HWND window, RECT& out)
+		{
+			if (!window || !IsWindow(window) || !IsWindowVisible(window) || IsIconic(window))
+			{
+				return false;
+			}
+
+			RECT client{};
+			if (!GetClientRect(window, &client))
+			{
+				return false;
+			}
+
+			POINT top_left{client.left, client.top};
+			POINT bottom_right{client.right, client.bottom};
+			if (!ClientToScreen(window, &top_left) || !ClientToScreen(window, &bottom_right))
+			{
+				return false;
+			}
+
+			out = RECT{top_left.x, top_left.y, bottom_right.x, bottom_right.y};
+			return out.right > out.left && out.bottom > out.top;
 		}
 
 		struct game_window_search
@@ -44,7 +68,7 @@ namespace cbr::overlay
 			}
 
 			RECT rect{};
-			if (!GetWindowRect(window, &rect))
+			if (!read_client_rect(window, rect))
 			{
 				return TRUE;
 			}
@@ -87,13 +111,14 @@ namespace cbr::overlay
 		}
 	}
 
-	window_manager::window_manager(ID3D11Device* device, cbr::core::dispatcher& dispatcher, cbr::core::logger* logger) :
+	window_manager::window_manager(ID3D11Device* device, cbr::core::dispatcher& dispatcher, cbr::core::overlay_state_store* state_store, cbr::core::logger* logger) :
 	    m_logger(logger),
 	    m_dispatcher(dispatcher),
 	    m_hud(device, logger),
-	    m_overlay(device, logger)
+	    m_overlay(device, state_store, logger)
 	{
 	}
+
 
 	window_manager::~window_manager()
 	{
@@ -162,7 +187,8 @@ namespace cbr::overlay
 
 		if (moved || resized)
 		{
-			m_overlay.sync_to_game_rect(game_rect);
+			const bool synced = m_overlay.sync_to_game_rect(game_rect);
+			logf("overlay sync: rect=(%d,%d,%d,%d) synced=%d visible=%d", game_rect.left, game_rect.top, game_rect.right, game_rect.bottom, synced ? 1 : 0, IsWindowVisible(m_overlay.hwnd()) ? 1 : 0);
 		}
 		else
 		{

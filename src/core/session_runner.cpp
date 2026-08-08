@@ -15,7 +15,7 @@ namespace cbr::core
 	{
 		constexpr DWORD detection_timeout_ms = 20000; // detection phase deadline
 		constexpr DWORD poll_interval_ms     = 250;   // detection poll cadence
-		constexpr int   window_miss_limit    = 10;    // ~2.5s of misses before giving up
+		constexpr int window_miss_limit      = 10;    // ~2.5s of misses before giving up
 
 		void log_worker(cbr::core::logger* log, const char* text)
 		{
@@ -88,7 +88,7 @@ namespace cbr::core
 		log_worker(m_log, "session: detect");
 
 		const DWORD start_tick = GetTickCount();
-		int         window_miss = 0;
+		int window_miss        = 0;
 
 		while (!m_runtime.stop_requested())
 		{

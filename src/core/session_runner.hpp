@@ -17,9 +17,6 @@ namespace cbr::core
 	// runtime_control's running / stop_requested. No caller ever obtains the
 	// thread handle: stop_and_join() is called by the UI thread before the host
 	// is destroyed.
-	// that writes runtime_control's running / stop_requested. No caller ever
-	// obtains the thread handle: stop_and_join() is called by the UI thread
-	// before the host is destroyed.
 	class session_runner
 	{
 	public:
@@ -42,13 +39,13 @@ namespace cbr::core
 		void worker_main();
 		void handle_result(session_result result);
 
-		screen_capture&    m_capture;
+		screen_capture& m_capture;
 		activity_registry& m_registry;
-		runtime_control&   m_runtime;
-		status_sink&       m_status;
-		logger*            m_log = nullptr;
+		runtime_control& m_runtime;
+		status_sink& m_status;
+		logger* m_log = nullptr;
 
-		std::thread           m_worker;
-		std::atomic<bool>     m_worker_started{false};
+		std::thread m_worker;
+		std::atomic<bool> m_worker_started{false};
 	};
 } // namespace cbr::core

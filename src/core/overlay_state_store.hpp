@@ -22,16 +22,16 @@ namespace cbr::core
 			text,            // text at (x1,y1) in the overlay font
 		};
 
-		kind kind_ = kind::rect_filled;
-		float x1 = 0.0f;
-		float y1 = 0.0f;
-		float x2 = 0.0f;
-		float y2 = 0.0f;
-		float x3 = 0.0f;
-		float y3 = 0.0f;
+		kind kind_          = kind::rect_filled;
+		float x1            = 0.0f;
+		float y1            = 0.0f;
+		float x2            = 0.0f;
+		float y2            = 0.0f;
+		float x3            = 0.0f;
+		float y3            = 0.0f;
 		std::uint32_t color = 0xFFFFFFFF; // IM_COL32 (RGBA, alpha ignored on background)
-		float rounding  = 0.0f;
-		float thickness = 1.0f;
+		float rounding      = 0.0f;
+		float thickness     = 1.0f;
 		std::string text; // text kind only
 	};
 
@@ -41,7 +41,7 @@ namespace cbr::core
 	class overlay_state_store
 	{
 	public:
-		overlay_state_store()                         = default;
+		overlay_state_store()                                      = default;
 		overlay_state_store(const overlay_state_store&)            = delete;
 		overlay_state_store& operator=(const overlay_state_store&) = delete;
 
