@@ -99,6 +99,7 @@ namespace cbr::overlay
 
 		std::vector<cbr::core::overlay_primitive> primitives;
 		const bool has_draw = m_state_store && m_state_store->take(primitives);
+#ifndef NDEBUG
 		if (m_logger)
 		{
 			const BOOL visible = IsWindowVisible(m_hwnd);
@@ -114,6 +115,7 @@ namespace cbr::overlay
 				m_last_draw_log_ms = now_tick;
 			}
 		}
+#endif
 		if (!has_draw || primitives.empty())
 		{
 			// Nothing to draw: present a fully transparent frame so DWM
