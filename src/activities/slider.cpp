@@ -1,4 +1,4 @@
-﻿#include "activities/slider.hpp"
+#include "activities/slider.hpp"
 
 #include "activities/common/color.hpp"
 #include "activities/common/input_simulator.hpp"
@@ -41,7 +41,7 @@ namespace cbr::activities
 			return std::clamp(scale, min_scale, max_scale);
 		}
 
-		#ifndef NDEBUG
+#ifndef NDEBUG
 		// Debug: write a captured frame as a 32-bit BGRA BMP next to the executable.
 		// Used to inspect what the slider actually looks like on screen (the gap's
 		// true shape/position) when automated yellow detection disagrees with reality.
@@ -99,7 +99,7 @@ namespace cbr::activities
 			WriteFile(h, bmp.data(), file_size, &written, nullptr);
 			CloseHandle(h);
 		}
-		#endif
+#endif
 	}
 
 	slider::slider(core::activity_context context) :
@@ -774,7 +774,7 @@ namespace cbr::activities
 			const double csx = m_lock_to_screen_x > 0.0 ? m_lock_to_screen_x : sx;
 			const double csy = m_lock_to_screen_y > 0.0 ? m_lock_to_screen_y : sy;
 
-			#ifndef NDEBUG
+#ifndef NDEBUG
 			if (m_log)
 			{
 				m_log->logf("slider overlay: locked red=(%d,%d,%d,%d) slots=%zu active=%d",
@@ -793,7 +793,7 @@ namespace cbr::activities
 				    f.to_screen_y,
 				    m_red.y * csy);
 			}
-			#endif
+#endif
 
 			// Red bar: the sweeping bar the player must align to.
 			core::overlay_primitive red_bar;
@@ -930,7 +930,7 @@ namespace cbr::activities
 			label.x1    = static_cast<float>(m_red.x * csx);
 			label.y1    = static_cast<float>(std::max(0, m_red.y - scaled_px(24, m_analysis_scale)) * csy);
 			label.color = IM_COL32(255, 255, 255, 255);
-			label.text = (m_active_index >= 0) ? "A1 slot " + std::to_string(m_active_index + 1) : std::string("A1 no yellow");
+			label.text = (m_active_index >= 0) ? "slot " + std::to_string(m_active_index + 1) : std::string("no yellow");
 			primitives.push_back(label);
 		}
 		m_overlay->publish(std::move(primitives));
@@ -1046,7 +1046,7 @@ namespace cbr::activities
 			}
 		}
 
-		#ifndef NDEBUG
+#ifndef NDEBUG
 		// Debug: why is the yellow gap never found in the focused sub-frame?
 		if (active < 0 && m_log && m_geometry_locked)
 		{
@@ -1125,7 +1125,7 @@ namespace cbr::activities
 				m_log->logf("slider: no-yellow slot_strip_px=[%s]", slot_strip_px.c_str());
 			}
 		}
-		#endif
+#endif
 
 		if (active < 0)
 		{
@@ -1150,9 +1150,9 @@ namespace cbr::activities
 				++m_press_misses;
 				if (m_log)
 				{
-					#ifndef NDEBUG
+#ifndef NDEBUG
 					m_log->logf("slider: miss bar=%d (gap gone) misses=%d", m_pending_press_bar + 1, m_press_misses);
-					#endif
+#endif
 				}
 				m_pending_press_bar = -1;
 			}
@@ -1172,7 +1172,7 @@ namespace cbr::activities
 
 		// tracking target can be chosen from evidence, not from guesswork.
 
-		#ifndef NDEBUG
+#ifndef NDEBUG
 		{
 			static std::chrono::steady_clock::time_point last_obs{};
 
@@ -1223,7 +1223,7 @@ namespace cbr::activities
 				}
 			}
 		}
-		#endif
+#endif
 
 		// End-to-end latency calibration: after pressing bar N, the game advances the
 		// gap to bar N+1; the wall time between sending Enter and seeing the new gap in
@@ -1251,9 +1251,9 @@ namespace cbr::activities
 				}
 				if (m_log)
 				{
-					#ifndef NDEBUG
+#ifndef NDEBUG
 					m_log->logf("slider: e2e calibrated bar=%d sample=%.1fms avg=%.1fms", m_pending_press_bar + 1, measured * 1000.0, m_latency_seconds * 1000.0);
-					#endif
+#endif
 				}
 			}
 			++m_press_hits; // bar+1 appeared within the window: the press connected
@@ -1267,9 +1267,9 @@ namespace cbr::activities
 				++m_press_misses; // no bar+1 before the window closed: the press missed
 				if (m_log)
 				{
-					#ifndef NDEBUG
+#ifndef NDEBUG
 					m_log->logf("slider: miss bar=%d misses=%d", m_pending_press_bar + 1, m_press_misses);
-					#endif
+#endif
 				}
 				m_pending_press_bar = -1;
 			}
@@ -1391,7 +1391,7 @@ namespace cbr::activities
 					std::this_thread::yield();
 				}
 			}
-			#ifndef NDEBUG
+#ifndef NDEBUG
 			if (m_log)
 			{
 				m_log->logf("slider: press enter bar=%d err=%.1fpx vel=%.1fpx/s t=%.3fs lead=%.1fms hist=%d score=%d delay=%.1fms",
@@ -1404,7 +1404,7 @@ namespace cbr::activities
 				    measure.score,
 				    press_delay_sec * 1000.0);
 			}
-			#endif
+#endif
 			m_press_started_at = std::chrono::steady_clock::now();
 
 			press_enter();
@@ -1484,10 +1484,10 @@ namespace cbr::activities
 		m_press_scheduled        = false;
 		m_press_hits             = 0;
 		m_press_misses           = 0;
-		#ifndef NDEBUG
-		m_dump_seq               = 0;
-		m_last_dump_at           = {};
-		#endif
+#ifndef NDEBUG
+		m_dump_seq     = 0;
+		m_last_dump_at = {};
+#endif
 
 		m_press_at = {};
 
@@ -1555,9 +1555,9 @@ namespace cbr::activities
 			}
 			m_last_capture_done = std::chrono::steady_clock::now();
 			m_had_first_capture = true;
-			#ifndef NDEBUG
+#ifndef NDEBUG
 			maybe_dump_frame(f);
-			#endif
+#endif
 
 			bool done = false;
 			process_frame(f, done);
@@ -1576,7 +1576,7 @@ namespace cbr::activities
 
 		hide_overlay();
 
-		#ifndef NDEBUG
+#ifndef NDEBUG
 		if (m_log)
 
 		{
@@ -1584,7 +1584,7 @@ namespace cbr::activities
 
 			m_log->logf("slider: session totals hits=%d misses=%d total=%d avg_e2e=%.1fms", m_press_hits, m_press_misses, m_press_hits + m_press_misses, m_latency_seconds * 1000.0);
 		}
-		#endif
+#endif
 
 		if (m_sink)
 
@@ -1595,7 +1595,7 @@ namespace cbr::activities
 		return m_runtime->stop_requested() ? core::session_result::stopped : core::session_result::completed;
 	}
 
-	#ifndef NDEBUG
+#ifndef NDEBUG
 	void slider::maybe_dump_frame(const core::frame& f)
 	{
 		// Dump up to 10 frames at ~500ms spacing: a 5s trajectory of the live game
@@ -1613,7 +1613,7 @@ namespace cbr::activities
 		dump_frame_bmp(f, m_dump_seq);
 		++m_dump_seq;
 	}
-	#endif
+#endif
 
 	void slider::hide_overlay()
 	{

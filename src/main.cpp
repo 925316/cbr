@@ -1,4 +1,5 @@
 #include "activities/common/input_simulator.hpp"
+#include "activities/flashing.hpp"
 #include "activities/slider.hpp"
 #include "core/activity_registry.hpp"
 #include "core/dispatcher.hpp"
@@ -27,7 +28,7 @@ namespace
 	// report hook below intercepts that BEFORE the assertion dialog, writes a
 	// symbolicated call stack to cbr_crash.log, then terminates without a dialog.
 	// SetUnhandledExceptionFilter / std::set_terminate cover non-assert crashes.
-	std::FILE* g_crash_log    = nullptr;
+	std::FILE* g_crash_log = nullptr;
 	std::mutex g_crash_mutex;
 
 	void crash_capture_init()
@@ -46,36 +47,36 @@ namespace
 		std::fprintf(file, "=== crash captured: %s ===\n", reason ? reason : "(unknown)");
 		std::fflush(file);
 
-		void* frames[48] = {};
+		void* frames[48]   = {};
 		const USHORT count = CaptureStackBackTrace(1, 48, frames, nullptr);
 
 		HMODULE dbghelp = LoadLibraryA("dbghelp.dll");
 		if (dbghelp)
 		{
-			using sym_initialize_t = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
-			using sym_from_addr_t  = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO);
-			using sym_get_line_t   = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD, PIMAGEHLP_LINE64);
-			using sym_cleanup_t    = BOOL(WINAPI*)(HANDLE);
+			using sym_initialize_t    = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
+			using sym_from_addr_t     = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO);
+			using sym_get_line_t      = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD, PIMAGEHLP_LINE64);
+			using sym_cleanup_t       = BOOL(WINAPI*)(HANDLE);
 			const auto sym_initialize = reinterpret_cast<sym_initialize_t>(GetProcAddress(dbghelp, "SymInitialize"));
 			const auto sym_from_addr  = reinterpret_cast<sym_from_addr_t>(GetProcAddress(dbghelp, "SymFromAddr"));
-			const auto sym_get_line   = reinterpret_cast<sym_get_line_t>(GetProcAddress(dbghelp, "SymGetLineFromAddr64"));
-			const auto sym_cleanup    = reinterpret_cast<sym_cleanup_t>(GetProcAddress(dbghelp, "SymCleanup"));
+			const auto sym_get_line = reinterpret_cast<sym_get_line_t>(GetProcAddress(dbghelp, "SymGetLineFromAddr64"));
+			const auto sym_cleanup  = reinterpret_cast<sym_cleanup_t>(GetProcAddress(dbghelp, "SymCleanup"));
 			if (sym_initialize)
 			{
 				sym_initialize(GetCurrentProcess(), nullptr, TRUE);
 			}
 			for (USHORT i = 0; i < count; ++i)
 			{
-				const DWORD64 address = reinterpret_cast<DWORD64>(frames[i]);
+				const DWORD64 address                         = reinterpret_cast<DWORD64>(frames[i]);
 				char symbol_buffer[sizeof(SYMBOL_INFO) + 256] = {};
-				auto* symbol             = reinterpret_cast<PSYMBOL_INFO>(symbol_buffer);
-				symbol->SizeOfStruct     = sizeof(SYMBOL_INFO);
-				symbol->MaxNameLen       = 256;
-				DWORD64 displacement     = 0;
+				auto* symbol                                  = reinterpret_cast<PSYMBOL_INFO>(symbol_buffer);
+				symbol->SizeOfStruct                          = sizeof(SYMBOL_INFO);
+				symbol->MaxNameLen                            = 256;
+				DWORD64 displacement                          = 0;
 				if (sym_from_addr && sym_from_addr(GetCurrentProcess(), address, &displacement, symbol))
 				{
 					IMAGEHLP_LINE64 line{};
-					line.SizeOfStruct = sizeof(line);
+					line.SizeOfStruct       = sizeof(line);
 					DWORD line_displacement = 0;
 					if (sym_get_line && sym_get_line(GetCurrentProcess(), address, &line_displacement, &line))
 					{
@@ -251,6 +252,16 @@ int main()
 	slider_context.overlay     = &overlay_store;
 	slider_context.input       = &input;
 	registry.add<cbr::activities::slider>(slider_context);
+
+	cbr::core::activity_context flashing_context;
+	flashing_context.capture     = &capture;
+	flashing_context.runtime     = &runtime;
+	flashing_context.preferences = &preferences;
+	flashing_context.log         = &logger;
+	flashing_context.sink        = &dispatcher;
+	flashing_context.overlay     = &overlay_store;
+	flashing_context.input       = &input;
+	registry.add<cbr::activities::flashing>(flashing_context);
 
 	cbr::core::session_runner runner(capture, registry, runtime, dispatcher, &logger);
 

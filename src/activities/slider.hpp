@@ -115,12 +115,12 @@ namespace cbr::activities
 		// ---- hit/miss accounting (session observability) ----
 		int m_press_hits   = 0;
 		int m_press_misses = 0;
-		#ifndef NDEBUG
+#ifndef NDEBUG
 		// ---- debug frame dump (5s trajectory, ~500ms apart) ----
 		int m_dump_seq = 0;
 		std::chrono::steady_clock::time_point m_last_dump_at{};
 		void maybe_dump_frame(const core::frame& f);
-		#endif
+#endif
 
 		// ---- focused capture (7.4/7.6: only grab the tracking region once locked) ----
 		bool m_has_tracking_region = false;  // valid while geometry is locked

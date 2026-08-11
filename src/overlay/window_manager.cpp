@@ -122,7 +122,6 @@ namespace cbr::overlay
 	{
 	}
 
-
 	window_manager::~window_manager()
 	{
 		destroy_all();
@@ -191,7 +190,13 @@ namespace cbr::overlay
 		if (moved || resized)
 		{
 			const bool synced = m_overlay.sync_to_game_rect(game_rect);
-			logf("overlay sync: rect=(%d,%d,%d,%d) synced=%d visible=%d", game_rect.left, game_rect.top, game_rect.right, game_rect.bottom, synced ? 1 : 0, IsWindowVisible(m_overlay.hwnd()) ? 1 : 0);
+			logf("overlay sync: rect=(%d,%d,%d,%d) synced=%d visible=%d",
+			    game_rect.left,
+			    game_rect.top,
+			    game_rect.right,
+			    game_rect.bottom,
+			    synced ? 1 : 0,
+			    IsWindowVisible(m_overlay.hwnd()) ? 1 : 0);
 		}
 		else
 		{

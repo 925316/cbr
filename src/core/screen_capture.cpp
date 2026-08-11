@@ -299,6 +299,5 @@ namespace cbr::core
 	void screen_capture::clear_target_window()
 	{
 		m_has_client_rect = false;
-
 	}
 } // namespace cbr::core

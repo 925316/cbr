@@ -136,12 +136,8 @@ namespace cbr::overlay
 			case cbr::core::overlay_primitive::kind::rect:
 				draw->AddRect(a, b, color, p.rounding, 0, p.thickness);
 				break;
-			case cbr::core::overlay_primitive::kind::rect_filled:
-				draw->AddRectFilled(a, b, color);
-				break;
-			case cbr::core::overlay_primitive::kind::line:
-				draw->AddLine(a, b, color, p.thickness);
-				break;
+			case cbr::core::overlay_primitive::kind::rect_filled: draw->AddRectFilled(a, b, color); break;
+			case cbr::core::overlay_primitive::kind::line: draw->AddLine(a, b, color, p.thickness); break;
 			case cbr::core::overlay_primitive::kind::triangle_filled:
 				draw->AddTriangleFilled(a, b, ImVec2(p.x3, p.y3), color);
 				break;

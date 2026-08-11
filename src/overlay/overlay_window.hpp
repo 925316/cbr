@@ -41,8 +41,8 @@ namespace cbr::overlay
 	private:
 		renderer m_renderer;
 		cbr::core::overlay_state_store* m_state_store = nullptr;
-		cbr::core::logger* m_logger                  = nullptr;
-		HWND m_hwnd                                 = nullptr;
-		DWORD m_last_draw_log_ms                    = 0;
+		cbr::core::logger* m_logger                   = nullptr;
+		HWND m_hwnd                                   = nullptr;
+		DWORD m_last_draw_log_ms                      = 0;
 	};
 }

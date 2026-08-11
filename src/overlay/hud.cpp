@@ -149,11 +149,10 @@ namespace cbr::overlay
 		// GetWindowSize() after End() returns garbage because the window
 		// stack has already been popped. IsWindowHovered() is equally
 		// context-bound, so grab both before the pop.
-		const ImVec2 content_size  = ImGui::GetWindowSize();
-		const bool   bubble_hovered = ImGui::IsWindowHovered();
+		const ImVec2 content_size = ImGui::GetWindowSize();
+		const bool bubble_hovered = ImGui::IsWindowHovered();
 		ImGui::End();
 		ImGui::PopStyleVar(3);
-
 
 		// Drag: move the Win32 window while the bubble is grabbed.
 		if (bubble_hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
