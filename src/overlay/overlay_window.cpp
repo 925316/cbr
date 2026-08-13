@@ -21,7 +21,7 @@ namespace cbr::overlay
 		}
 	}
 
-	overlay_window::overlay_window(ID3D11Device* device, cbr::core::overlay_state_store* state_store, cbr::core::logger* logger) :
+	overlay_window::overlay_window(ID3D11Device* device, core::overlay_state_store* state_store, core::logger* logger) :
 	    m_renderer(device, logger),
 	    m_state_store(state_store),
 	    m_logger(logger)
@@ -97,7 +97,7 @@ namespace cbr::overlay
 			return false;
 		}
 
-		std::vector<cbr::core::overlay_primitive> primitives;
+		std::vector<core::overlay_primitive> primitives;
 		const bool has_draw = m_state_store && m_state_store->take(primitives);
 #ifndef NDEBUG
 		if (m_logger)
@@ -126,22 +126,20 @@ namespace cbr::overlay
 
 		m_renderer.begin_frame();
 		ImDrawList* draw = ImGui::GetBackgroundDrawList();
-		for (const cbr::core::overlay_primitive& p : primitives)
+		for (const core::overlay_primitive& p : primitives)
 		{
 			const ImU32 color = p.color;
 			const ImVec2 a(p.x1, p.y1);
 			const ImVec2 b(p.x2, p.y2);
 			switch (p.kind_)
 			{
-			case cbr::core::overlay_primitive::kind::rect:
-				draw->AddRect(a, b, color, p.rounding, 0, p.thickness);
-				break;
-			case cbr::core::overlay_primitive::kind::rect_filled: draw->AddRectFilled(a, b, color); break;
-			case cbr::core::overlay_primitive::kind::line: draw->AddLine(a, b, color, p.thickness); break;
-			case cbr::core::overlay_primitive::kind::triangle_filled:
+			case core::overlay_primitive::kind::rect: draw->AddRect(a, b, color, p.rounding, 0, p.thickness); break;
+			case core::overlay_primitive::kind::rect_filled: draw->AddRectFilled(a, b, color); break;
+			case core::overlay_primitive::kind::line: draw->AddLine(a, b, color, p.thickness); break;
+			case core::overlay_primitive::kind::triangle_filled:
 				draw->AddTriangleFilled(a, b, ImVec2(p.x3, p.y3), color);
 				break;
-			case cbr::core::overlay_primitive::kind::text:
+			case core::overlay_primitive::kind::text:
 				draw->AddText(m_renderer.status_font(), m_renderer.status_font()->FontSize, a, color, p.text.c_str());
 				break;
 			}

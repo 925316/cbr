@@ -25,7 +25,7 @@ namespace cbr::overlay
 	class window_manager
 	{
 	public:
-		window_manager(ID3D11Device* device, cbr::core::dispatcher& dispatcher, cbr::core::overlay_state_store* state_store, cbr::core::logger* logger = nullptr);
+		window_manager(ID3D11Device* device, core::dispatcher& dispatcher, core::overlay_state_store* state_store, core::logger* logger = nullptr);
 		window_manager(const window_manager&)            = delete;
 		window_manager& operator=(const window_manager&) = delete;
 		~window_manager();
@@ -77,8 +77,8 @@ namespace cbr::overlay
 		// >=100x100, process exe name matches "GTA5*.exe" case-insensitively.
 		bool find_game_window_rect(RECT& out) const;
 
-		cbr::core::logger* m_logger = nullptr;
-		cbr::core::dispatcher& m_dispatcher;
+		core::logger* m_logger = nullptr;
+		core::dispatcher& m_dispatcher;
 		hud m_hud;
 		overlay_window m_overlay;
 		hotkey m_hotkey;

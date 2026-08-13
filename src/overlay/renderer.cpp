@@ -12,7 +12,7 @@
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 namespace cbr::overlay
 {
-	renderer::renderer(ID3D11Device* device, cbr::core::logger* logger) :
+	renderer::renderer(ID3D11Device* device, core::logger* logger) :
 	    m_logger(logger),
 	    m_device(device)
 	{
@@ -33,6 +33,10 @@ namespace cbr::overlay
 		if (!create_swap_chain(width, height))
 		{
 			logf("renderer: swap chain creation failed");
+			// No imgui context exists yet, so shutdown() only unwinds the
+			// device context acquired above (create_swap_chain already cleaned
+			// up its own members on its failure paths).
+			shutdown();
 			return false;
 		}
 
@@ -141,6 +145,9 @@ namespace cbr::overlay
 		{
 			logf("renderer: DCompositionCreateDevice failed");
 			dxgi_device->Release();
+			// m_swap_chain was created above: every failure from here on
+			// unwinds all members acquired so far via release_swap_chain().
+			release_swap_chain();
 			return false;
 		}
 		dxgi_device->Release();
@@ -148,26 +155,31 @@ namespace cbr::overlay
 		if (FAILED(m_dcomp->CreateTargetForHwnd(m_hwnd, TRUE, &m_dcomp_tgt)))
 		{
 			logf("renderer: CreateTargetForHwnd failed");
+			release_swap_chain();
 			return false;
 		}
 		if (FAILED(m_dcomp->CreateVisual(&m_dcomp_vis)))
 		{
 			logf("renderer: CreateVisual failed");
+			release_swap_chain();
 			return false;
 		}
 		if (FAILED(m_dcomp_vis->SetContent(m_swap_chain)))
 		{
 			logf("renderer: visual SetContent failed");
+			release_swap_chain();
 			return false;
 		}
 		if (FAILED(m_dcomp_tgt->SetRoot(m_dcomp_vis)))
 		{
 			logf("renderer: target SetRoot failed");
+			release_swap_chain();
 			return false;
 		}
 		if (FAILED(m_dcomp->Commit()))
 		{
 			logf("renderer: dcomp Commit failed");
+			release_swap_chain();
 			return false;
 		}
 
@@ -175,6 +187,7 @@ namespace cbr::overlay
 		if (FAILED(m_swap_chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer))))
 		{
 			logf("renderer: GetBuffer failed");
+			release_swap_chain();
 			return false;
 		}
 		hr = m_device->CreateRenderTargetView(back_buffer, nullptr, &m_rtv);
@@ -182,8 +195,10 @@ namespace cbr::overlay
 		if (FAILED(hr))
 		{
 			logf("renderer: CreateRenderTargetView failed hr=0x%08X", static_cast<unsigned>(hr));
+			release_swap_chain();
+			return false;
 		}
-		return SUCCEEDED(hr);
+		return true;
 	}
 
 	void renderer::release_swap_chain()
@@ -230,6 +245,13 @@ namespace cbr::overlay
 	{
 		ImGui::SetCurrentContext(m_imgui_ctx);
 		ImGui::Render();
+		if (!m_context || !m_rtv || !m_swap_chain)
+		{
+			// Same guard as present_clear(): a failed ResizeBuffers with no
+			// GetBuffer fallback leaves m_rtv null, and render() must not
+			// dereference it.
+			return;
+		}
 		m_context->OMSetRenderTargets(1, &m_rtv, nullptr);
 		// Clear to fully transparent so the composited result is a clean
 		// overlay: DComp hit-tests and blends by alpha, and a dirty back

@@ -25,7 +25,7 @@ namespace cbr::overlay
 		}
 	}
 
-	hud::hud(ID3D11Device* device, cbr::core::logger* logger) :
+	hud::hud(ID3D11Device* device, core::logger* logger) :
 	    m_renderer(device, logger),
 	    m_logger(logger)
 	{
@@ -96,6 +96,12 @@ namespace cbr::overlay
 	void hud::set_status(std::string category, std::string behavior)
 	{
 		m_category = std::move(category);
+		m_behavior = std::move(behavior);
+		m_finished = false; // a new task started
+	}
+
+	void hud::set_behavior(std::string behavior)
+	{
 		m_behavior = std::move(behavior);
 		m_finished = false; // a new task started
 	}

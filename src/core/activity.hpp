@@ -23,8 +23,9 @@ namespace cbr::core
 	public:
 		virtual ~activity() = default;
 
-		virtual detection_result detect_active() = 0; // whether the current frame is this minigame
-		virtual session_result run_session()     = 0; // run one full session until done/stopped/timed out
-		virtual void hide_overlay()              = 0; // hide this activity's overlay
+		virtual detection_result detect_active() = 0;           // whether the current frame is this minigame
+		virtual session_result run_session()     = 0;           // run one full session until done/stopped/timed out
+		virtual void hide_overlay()              = 0;           // hide this activity's overlay
+		virtual const char* category_code() const = 0;          // HUD category code, two uppercase letters, e.g. "SR"
 	};
 }

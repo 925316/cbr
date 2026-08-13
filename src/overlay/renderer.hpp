@@ -20,7 +20,7 @@ namespace cbr::overlay
 	class renderer
 	{
 	public:
-		explicit renderer(ID3D11Device* device, cbr::core::logger* logger = nullptr);
+		explicit renderer(ID3D11Device* device, core::logger* logger = nullptr);
 		renderer(const renderer&)            = delete;
 		renderer& operator=(const renderer&) = delete;
 		~renderer();
@@ -55,7 +55,7 @@ namespace cbr::overlay
 		void release_swap_chain();
 		void logf(const char* format, ...);
 
-		cbr::core::logger* m_logger      = nullptr;
+		core::logger* m_logger           = nullptr;
 		ID3D11Device* m_device           = nullptr;
 		ID3D11DeviceContext* m_context   = nullptr;
 		IDXGISwapChain1* m_swap_chain    = nullptr;

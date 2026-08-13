@@ -30,8 +30,9 @@ namespace cbr::core
 		// latest captured frame and does not capture again.
 		activity* detect_in_order();
 
-		// Category code of a registered activity: "A1".."A5" in registration
-		// order, or "N/A" when the pointer is not registered.
+		// Category code of a registered activity: its own two-letter code
+		// (e.g. "SR" for flashing), or "N/A" when the pointer is not registered.
+		// The old "A1".."A5" registration-order numbering was a spec placeholder.
 		std::string category_of(const activity* target) const;
 
 		// Hides the overlay of every registered activity.

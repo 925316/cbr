@@ -90,15 +90,20 @@ namespace cbr::overlay
 				return TRUE;
 			}
 			DWORD size = MAX_PATH;
-			if (QueryFullProcessImageNameW(process, 0, exe_name, &size))
+			if (!QueryFullProcessImageNameW(process, 0, exe_name, &size))
 			{
-				const wchar_t* base = wcsrchr(exe_name, L'\\');
-				base                = base ? base + 1 : exe_name;
-				if (!matches_target_exe(base))
-				{
-					CloseHandle(process);
-					return TRUE;
-				}
+				// Cannot read the owning process image name (access denied or
+				// a transient failure): matches_target_exe must gate every
+				// pick, so this window is never a candidate.
+				CloseHandle(process);
+				return TRUE;
+			}
+			const wchar_t* base = wcsrchr(exe_name, L'\\');
+			base                = base ? base + 1 : exe_name;
+			if (!matches_target_exe(base))
+			{
+				CloseHandle(process);
+				return TRUE;
 			}
 			CloseHandle(process);
 
@@ -114,7 +119,7 @@ namespace cbr::overlay
 		}
 	}
 
-	window_manager::window_manager(ID3D11Device* device, cbr::core::dispatcher& dispatcher, cbr::core::overlay_state_store* state_store, cbr::core::logger* logger) :
+	window_manager::window_manager(ID3D11Device* device, core::dispatcher& dispatcher, core::overlay_state_store* state_store, core::logger* logger) :
 	    m_logger(logger),
 	    m_dispatcher(dispatcher),
 	    m_hud(device, logger),

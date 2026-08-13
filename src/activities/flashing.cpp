@@ -26,40 +26,27 @@ namespace cbr::activities
 {
 	namespace
 	{
-		constexpr int threshold_pct                       = 8;    // blue-lit percentage to call a cell on (8.2)
-		constexpr int activity_check_interval_frames      = 10;   // full-page check cadence when locked (8.2)
-		constexpr int selected_stable_frames_before_input = 2;    // ring stable frames before input (8.2)
-		constexpr int level_focus_hide_after_miss_frames  = 5;    // focus lost frames before hiding (8.2)
-		// Page misses never tear down state: the round transition (result
-		// screen / next-round fade) hides the page for a while, and clearing on
-		// a miss would drop the grid lock and make the next round unable to
-		// resume. Geometry survives until the session-level time budget gives
-		// up (see lost_exit_*_ms below).
-		// After the final column is submitted, the next round may follow with
-		// no page loss at all (seamless transition). Force-reset the level
-		// state when neither the page-loss path nor the level-slot change has
-		// unlocked 8.7-7 within this window, so the session keeps going.
+		constexpr int threshold_pct                       = 8;  // cell lit when >= 8% of samples are blue
+		constexpr int activity_check_interval_frames      = 10;
+		constexpr int selected_stable_frames_before_input = 2;
+		constexpr int level_focus_hide_after_miss_frames  = 5;
+		// Timeout force-reset so the session survives seamless round transitions.
 		constexpr int submit_force_reset_ms = 2500;
-		// Page-miss exit policy. The round transition never hides the page
-		// (8.7-7 is unlocked by the force reset; the page stays visible across
-		// rounds), so a page loss after a completed round means the minigame
-		// ended and the screen changed for good. Confirm it a few checks and
-		// exit immediately instead of waiting out a time budget. A fresh
-		// session that never completed a round keeps a time budget so a
-		// detection false positive still gives up quickly.
-		constexpr int lost_exit_initial_ms     = 2000;
-		constexpr int lost_exit_confirm_checks = 3;
-		constexpr int tap_hold_ms                         = 20;   // key press duration (hardcoded, 8.2)
-		constexpr int tap_gap_ms                          = 30;   // key-to-key gap (hardcoded, 8.2)
-		constexpr int timer_ms                            = 16;   // main-loop throttle, ~60fps (8.2)
-		constexpr WORD scan_up                            = 0x48; // extended
-		constexpr WORD scan_down                          = 0x50; // extended
-		constexpr WORD scan_left                          = 0x4B; // extended
-		constexpr WORD scan_right                         = 0x4D; // extended
-		constexpr WORD scan_return                        = 0x1C; // not extended
-		constexpr double baseline_screen_height_px        = 1080.0;
-		constexpr double min_scale                        = 0.45;
-		constexpr double max_scale                        = 2.25;
+		constexpr int verify_stall_retry_limit = 3; // re-press a stalled non-final column this many times
+		// After a completed round a page loss means the minigame ended; uncompleted sessions get a time budget.
+		constexpr int lost_exit_initial_ms         = 2000;
+		constexpr int lost_exit_confirm_checks     = 3;
+		constexpr int tap_hold_ms                  = 20;
+		constexpr int tap_gap_ms                   = 30;
+		constexpr int timer_ms                     = 16;
+		constexpr WORD scan_up                     = 0x48; // extended
+		constexpr WORD scan_down                   = 0x50; // extended
+		constexpr WORD scan_left                   = 0x4B; // extended
+		constexpr WORD scan_right                  = 0x4D; // extended
+		constexpr WORD scan_return                 = 0x1C; // not extended
+		constexpr double baseline_screen_height_px = 1080.0;
+		constexpr double min_scale                 = 0.45;
+		constexpr double max_scale                 = 2.25;
 
 		double clamp_scale(double scale)
 		{
@@ -130,19 +117,16 @@ namespace cbr::activities
 		return std::max(1, static_cast<int>(std::lround(screen / std::max(0.0001, m_lock_to_screen_x))));
 	}
 
-	// ---- 8.5 page recognition ----
-
 	std::vector<flashing::white_bar> flashing::find_white_bars(const core::frame& f)
 	{
 		std::vector<white_bar> result;
 		const double scale = analysis_scale(f);
-		const int min_run  = scaled_px(274, scale); // min horizontal run length
-		const int max_gap  = scaled_px(18, scale);  // vertical merge gap between rows
-		const int bar_h    = scaled_px(21, scale);  // min band height (live bars are 23px at 1080p)
-		const int x_merge = scaled_px(12, scale); // max x gap when merging runs into one bar (decoded block sits 25px right of the signal bar)
+		const int min_run  = scaled_px(274, scale);
+		const int max_gap  = scaled_px(18, scale);
+		const int bar_h    = scaled_px(21, scale);  // live bars are 23px at 1080p
+		const int x_merge = scaled_px(12, scale); // decoded block sits 25px right of the signal bar
 
-		// Bars live in the upper half of the page; skip the very top border
-		// and the bottom decayed-text strip.
+		// Bars live in the upper half; skip the top border and the bottom text strip.
 		const int y_begin = std::max(80, f.height * 8 / 100);
 		const int y_end   = std::min(f.height / 2, f.height - 260);
 		if (y_end <= y_begin)
@@ -150,9 +134,7 @@ namespace cbr::activities
 			return result;
 		}
 
-		// Phase 1: collect horizontal white runs (per row, step 2) that clear
-		// min_run. The title/signal bars render as long unobstructed runs; the
-		// in-bar text rows stay below the gate because their runs are short.
+		// Title/signal bars render as long unobstructed runs; in-bar text rows stay below the gate.
 		struct run_seg
 		{
 			int y;
@@ -165,13 +147,13 @@ namespace cbr::activities
 			const std::uint32_t* line = f.bgra.data() + static_cast<std::size_t>(y) * f.width;
 			for (int x = 0; x < f.width;)
 			{
-				if (!cbr::common::is_white_ui(line[x]))
+				if (!common::is_white_ui(line[x]))
 				{
 					++x;
 					continue;
 				}
 				const int xs = x;
-				while (x < f.width && cbr::common::is_white_ui(line[x]))
+				while (x < f.width && common::is_white_ui(line[x]))
 				{
 					++x;
 				}
@@ -182,11 +164,7 @@ namespace cbr::activities
 			}
 		}
 
-		// Phase 2: merge run segments into bars. A segment joins a bar when it
-		// is vertically close (gap <= max_gap) and horizontally overlaps or
-		// nearly touches (x gap <= x_merge). The decoded-digits block therefore
-		// keeps its own bar instead of being swallowed by the signal bar
-		// (has_right_title depends on it).
+		// Segments join a bar when vertically close and horizontally touching; the decoded block keeps its own bar.
 		struct band
 		{
 			int y0;
@@ -224,7 +202,6 @@ namespace cbr::activities
 			}
 		}
 
-		// Phase 3: emit bars whose height clears bar_h; score = white density.
 		for (const band& b : bands)
 		{
 			const int h = b.y1 - b.y0 + 1;
@@ -240,7 +217,7 @@ namespace cbr::activities
 				const std::uint32_t* line = f.bgra.data() + static_cast<std::size_t>(y) * f.width;
 				for (int x = b.x1; x <= b.x2; ++x)
 				{
-					if (cbr::common::is_white_ui(line[x]))
+					if (common::is_white_ui(line[x]))
 					{
 						++white;
 					}
@@ -343,8 +320,6 @@ namespace cbr::activities
 		return best;
 	}
 
-	// ---- 8.4 circle detection ----
-
 	int flashing::edge_score_at(const core::frame& f, int x, int y) const
 	{
 		if (x < 0 || y < 0 || x >= f.width || y >= f.height)
@@ -352,11 +327,11 @@ namespace cbr::activities
 			return 0;
 		}
 		const std::uint32_t p = f.bgra[static_cast<std::size_t>(y) * f.width + x];
-		const int r = cbr::common::r_of(p), g = cbr::common::g_of(p), b = cbr::common::b_of(p);
+		const int r = common::r_of(p), g = common::g_of(p), b = common::b_of(p);
 		const int hi  = std::max(r, std::max(g, b));
 		const int lo  = std::min(r, std::min(g, b));
 		const int sat = hi > 0 ? 255 * (hi - lo) / hi : 0;
-		const int lum = cbr::common::gray_of(p);
+		const int lum = common::gray_of(p);
 		if (r > 125 && g > 125 && b > 125 && sat < 80)
 		{
 			return 3;
@@ -464,7 +439,7 @@ namespace cbr::activities
 			return false;
 		}
 
-		// accept_circle_triplet.
+		// Grid anchor triplet: spacing and orthogonality must match the cell pitch.
 		const double dx = static_cast<double>(right.x - tl.x);
 		const double dy = static_cast<double>(down.y - tl.y);
 		if (dx < seed_r || dy < seed_r)
@@ -488,7 +463,6 @@ namespace cbr::activities
 			return false;
 		}
 
-		// commit_circle_grid: median radius, fill the 30 cells.
 		std::array<int, 3> radii = {tl.r, right.r, down.r};
 		std::sort(radii.begin(), radii.end());
 		const int radius  = radii[1];
@@ -505,15 +479,12 @@ namespace cbr::activities
 		return true;
 	}
 
-	// ---- 8.6 level detection ----
-
-	bool flashing::find_level_block(const core::frame& f, cbr::common::rect& out) const
+	bool flashing::find_level_block(const core::frame& f, common::rect& out) const
 	{
 		if (!m_circles_ready)
 		{
 			return false;
 		}
-		// Rightmost-column circles: radius median + extremes.
 		std::vector<int> radii;
 		int center_max = 0;
 		int bottom_max = 0;
@@ -543,7 +514,6 @@ namespace cbr::activities
 		const int min_block_w = std::max(scaled_px(240, m_analysis_scale), static_cast<int>(std::lround(m_decoded.w * 0.70)));
 		const int max_block_w = m_decoded.w + scaled_px(36, m_analysis_scale);
 
-		// Level-line row activity counts.
 		std::vector<int> row_counts(f.height, 0);
 		for (int y = y_top; y <= y_bottom; ++y)
 		{
@@ -551,20 +521,19 @@ namespace cbr::activities
 			int count                 = 0;
 			for (int x = x1; x <= x2; ++x)
 			{
-				if (cbr::common::is_level_line(line[x]))
+				if (common::is_level_line(line[x]))
 				{
 					++count;
 				}
 			}
 			row_counts[y] = count;
 		}
-		const int row_threshold = std::max(scaled_px(20, m_analysis_scale), (x2 - x1) / 4);
-		std::vector<std::pair<int, int>> runs = cbr::common::group_runs(row_counts, y_top, y_bottom + 1, row_threshold, 2);
+		const int row_threshold               = std::max(scaled_px(20, m_analysis_scale), (x2 - x1) / 4);
+		std::vector<std::pair<int, int>> runs = common::group_runs(row_counts, y_top, y_bottom + 1, row_threshold, 2);
 		if (runs.empty())
 		{
 			return false;
 		}
-		// Merge runs with a vertical gap of at most 20.
 		std::vector<std::pair<int, int>> merged;
 		for (const auto& run : runs)
 		{
@@ -590,7 +559,7 @@ namespace cbr::activities
 				const std::uint32_t* line = f.bgra.data() + static_cast<std::size_t>(y) * f.width;
 				for (int x = x1; x <= x2; ++x)
 				{
-					if (cbr::common::is_level_line(line[x]))
+					if (common::is_level_line(line[x]))
 					{
 						rx1 = std::min(rx1, x);
 						rx2 = std::max(rx2, x);
@@ -641,7 +610,7 @@ namespace cbr::activities
 		return found;
 	}
 
-	bool flashing::find_level_focus_frame(const core::frame& f, const cbr::common::rect& block, cbr::common::rect& out) const
+	bool flashing::find_level_focus_frame(const core::frame& f, const common::rect& block, common::rect& out) const
 	{
 		const int ix1 = block.x + 8;
 		const int iy1 = block.y + 8;
@@ -659,7 +628,7 @@ namespace cbr::activities
 			int count                 = 0;
 			for (int x = ix1; x <= ix2; ++x)
 			{
-				if (cbr::common::is_level_line(line[x]))
+				if (common::is_level_line(line[x]))
 				{
 					++count;
 				}
@@ -667,7 +636,7 @@ namespace cbr::activities
 			row_counts[y] = count;
 		}
 		const int row_threshold               = std::max(scaled_px(12, m_analysis_scale), (ix2 - ix1) / 8);
-		std::vector<std::pair<int, int>> runs = cbr::common::group_runs(row_counts, iy1, iy2 + 1, row_threshold, 1);
+		std::vector<std::pair<int, int>> runs = common::group_runs(row_counts, iy1, iy2 + 1, row_threshold, 1);
 		if (runs.empty())
 		{
 			return false;
@@ -689,8 +658,7 @@ namespace cbr::activities
 			return false;
 		}
 
-		// Extent over the longest contiguous level-line run of each row only;
-		// scattered noise pixels (frame border / digits) must not widen the box.
+		// Longest contiguous run per row only, so scattered noise cannot widen the box.
 		auto run_x_extent = [&](int y1, int y2, int& rx1, int& rx2) {
 			rx1 = ix2;
 			rx2 = ix1;
@@ -701,12 +669,12 @@ namespace cbr::activities
 				int best_e                = -1;
 				for (int x = ix1; x <= ix2; ++x)
 				{
-					if (!cbr::common::is_level_line(line[x]))
+					if (!common::is_level_line(line[x]))
 					{
 						continue;
 					}
 					const int s = x;
-					while (x <= ix2 && cbr::common::is_level_line(line[x]))
+					while (x <= ix2 && common::is_level_line(line[x]))
 					{
 						++x;
 					}
@@ -767,7 +735,7 @@ namespace cbr::activities
 		return found;
 	}
 
-	int flashing::detect_level_slot(const cbr::common::rect& block, const cbr::common::rect& focus) const
+	int flashing::detect_level_slot(const common::rect& block, const common::rect& focus) const
 	{
 		if (block.w <= 0)
 		{
@@ -780,6 +748,7 @@ namespace cbr::activities
 
 	void flashing::update_observed_level_slot(int slot)
 	{
+		// Debounce: commit after 2 stable frames; a miss streak hides the slot.
 		if (slot <= 0)
 		{
 			++m_level_miss_frames;
@@ -806,7 +775,6 @@ namespace cbr::activities
 		}
 	}
 
-	// 8.7 step 2: a level advance resets the whole level state.
 	bool flashing::tick_level()
 	{
 		if (m_observed_level_slot == 0 || m_observed_level_slot == m_last_level_slot)
@@ -820,14 +788,12 @@ namespace cbr::activities
 			clear_level_state();
 			if (m_sink)
 			{
-				m_sink->set_status("Next level");
+				m_sink->set_behavior("NL"); // next level
 			}
 		}
 		m_last_level_slot = new_slot;
 		return changed;
 	}
-
-	// ---- 8.10 auto ROI ----
 
 	bool flashing::auto_locate_roi()
 	{
@@ -849,7 +815,7 @@ namespace cbr::activities
 		{
 			if (m_sink)
 			{
-				m_sink->set_status("Auto ROI failed");
+				m_sink->set_behavior("RF"); // auto ROI failed
 			}
 			return false;
 		}
@@ -863,8 +829,7 @@ namespace cbr::activities
 			return false;
 		}
 
-		// Title run: longest horizontal run of columns whose max white-run
-		// height reaches the threshold, with the gap tolerance in between.
+		// Title run: columns whose max white-run height clears the threshold, gap-tolerant.
 		const int active_h = std::max(2, signal.rect.h / 6);
 		const int gap_tol  = scaled_px(24, scale);
 		std::vector<int> col_best(signal.rect.w, 0);
@@ -873,7 +838,7 @@ namespace cbr::activities
 			int run = 0, best = 0;
 			for (int y = signal.rect.y; y < signal.rect.bottom(); ++y)
 			{
-				if (cbr::common::is_white_ui(f.bgra[static_cast<std::size_t>(y) * f.width + x]))
+				if (common::is_white_ui(f.bgra[static_cast<std::size_t>(y) * f.width + x]))
 				{
 					++run;
 					best = std::max(best, run);
@@ -944,14 +909,14 @@ namespace cbr::activities
 			m_circles_ready    = true;
 			if (m_sink)
 			{
-				m_sink->set_status("Circles locked");
+				m_sink->set_behavior("CL"); // circles locked
 			}
 			return true;
 		}
 		m_roi = {roi_x, roi_y, cw, ch};
 		if (m_sink)
 		{
-			m_sink->set_status("Circle detect failed");
+			m_sink->set_behavior("DF"); // circle detect failed
 		}
 		return false;
 	}
@@ -991,8 +956,6 @@ namespace cbr::activities
 		return m_capture->capture_frame(f, &region);
 	}
 
-	// ---- 8.9 per-frame cell read ----
-
 	void flashing::update_pattern(const core::frame& f)
 	{
 		m_current_pattern       = 0;
@@ -1019,7 +982,7 @@ namespace cbr::activities
 						continue;
 					}
 					++samples;
-					if (cbr::common::is_blue(f.bgra[static_cast<std::size_t>(py) * f.width + px]))
+					if (common::is_blue(f.bgra[static_cast<std::size_t>(py) * f.width + px]))
 					{
 						++blue;
 					}
@@ -1031,8 +994,6 @@ namespace cbr::activities
 			}
 		}
 	}
-
-	// ---- 8.9 selection ring ----
 
 	void flashing::update_selection(const core::frame& f)
 	{
@@ -1063,7 +1024,7 @@ namespace cbr::activities
 						continue;
 					}
 					++samples;
-					if (cbr::common::is_white_ui(f.bgra[static_cast<std::size_t>(py) * f.width + px]))
+					if (common::is_white_ui(f.bgra[static_cast<std::size_t>(py) * f.width + px]))
 					{
 						++white;
 					}
@@ -1099,22 +1060,20 @@ namespace cbr::activities
 		}
 	}
 
-	// ---- 8.6 level tracking ----
-
 	bool flashing::update_level(const core::frame& f)
 	{
 		if (!m_circles_ready)
 		{
 			return false;
 		}
-		cbr::common::rect block;
+		common::rect block;
 		if (!find_level_block(f, block))
 		{
 			m_level_focus_hit = false;
 			update_observed_level_slot(0);
 			return false;
 		}
-		cbr::common::rect focus;
+		common::rect focus;
 		if (!find_level_focus_frame(f, block, focus))
 		{
 			m_level_focus_hit = false;
@@ -1130,10 +1089,9 @@ namespace cbr::activities
 		return tick_level();
 	}
 
-	// ---- 8.7 flash accumulation ----
-
 	void flashing::accumulate_flash()
 	{
+		// Settle a flash after 2+ blank frames; lit frames OR into the union (frame-tearing tolerance).
 		if (m_current_pattern != 0)
 		{
 			m_blank_frames = 0;
@@ -1151,6 +1109,7 @@ namespace cbr::activities
 
 	void flashing::record_completed_flash(std::uint32_t p)
 	{
+		// The pattern is trusted once the same flash repeats 3 times.
 		if (p == m_last_flash)
 		{
 			++m_repeat_count;
@@ -1174,12 +1133,10 @@ namespace cbr::activities
 			}
 			if (m_sink)
 			{
-				m_sink->set_status("A2 target");
+				m_sink->set_behavior("TG"); // target locked
 			}
 		}
 	}
-
-	// ---- 8.8 replay input ----
 
 	void flashing::press_scan_code(WORD scan, bool extended)
 	{
@@ -1235,30 +1192,50 @@ namespace cbr::activities
 			return;
 		}
 
-		// Verify the previous column before moving on.
 		if (m_pending_verify_col >= 0)
 		{
 			if (selected_col > m_pending_verify_col)
 			{
+				// Cursor cleared the pending column: the previous press landed, resync done.
+				m_pending_verify_retries = 0;
 				if (m_pending_verify_col >= last_target_col)
 				{
-					m_completed_any_level = true; // a full round was finished
-					m_final_submit_at     = now; // last target column done
-					if (m_sink)
-					{
-						m_sink->set_status("A2 done");
-					}
-					return;
+					m_completed_any_level = true;
+					m_final_submit_at     = now;
+if (m_sink)
+				{
+				m_sink->set_behavior("DN"); // done
 				}
-			}
-			else
-			{
-				// cursor did not advance: retry on a later frame
 				return;
 			}
 		}
+			else
+			{
+				// Cursor never left the pending column: the press was lost or misdetected.
+				// The final column already has a force-reset in iterate(); earlier columns
+				// need a bounded re-press here or the session hangs until F5.
+				if (m_pending_verify_col >= last_target_col)
+				{
+					return;
+				}
+				if (m_pending_verify_retries >= verify_stall_retry_limit)
+				{
+					if (m_log)
+					{
+						m_log->logf("flashing: col %d stalled after %d re-presses, reset round (frame %d)", m_pending_verify_col, m_pending_verify_retries, m_frame_count);
+					}
+					clear_level_state();
+					return;
+				}
+				++m_pending_verify_retries;
+				if (m_log)
+				{
+					m_log->logf("flashing: col %d stalled, re-press %d/%d (frame %d)", m_pending_verify_col, m_pending_verify_retries, verify_stall_retry_limit, m_frame_count);
+				}
+				// Fall through: the key sequence below re-sends from the cursor's current cell.
+			}
+		}
 
-		// First lit row inside the current column.
 		int target_row = 0;
 		while (target_row < grid_rows && !has_bit(m_target, target_row * grid_cols + selected_col))
 		{
@@ -1299,20 +1276,17 @@ namespace cbr::activities
 
 		const int settle_ms = static_cast<int>(keys.size()) * (tap_hold_ms + tap_gap_ms) + 120;
 		m_next_input_at     = now + std::chrono::milliseconds(settle_ms);
-
 		m_pending_verify_col = selected_col;
 		if (m_pending_verify_col >= last_target_col)
 		{
-			m_completed_any_level = true; // a full round was finished
+			m_completed_any_level = true;
 			m_final_submit_at     = now;
 			if (m_sink)
 			{
-				m_sink->set_status("A2 done");
+					m_sink->set_behavior("DN"); // done
 			}
 		}
 	}
-
-	// ---- 8.13 overlay ----
 
 	void flashing::publish_overlay()
 	{
@@ -1323,13 +1297,11 @@ namespace cbr::activities
 		std::vector<core::overlay_primitive> primitives;
 		if (m_circles_ready)
 		{
-			// Locked geometry lives in LOCK frame space; the overlay window covers
-			// the whole game client area, so client pixel = locked pixel * lock
-			// scale (no screen offset), same convention as the slider module.
+			// LOCK-space geometry maps to client px as locked px * lock scale (overlay covers the client area).
 			const double csx = m_lock_to_screen_x > 0.0 ? m_lock_to_screen_x : 1.0;
 			const double csy = m_lock_to_screen_y > 0.0 ? m_lock_to_screen_y : 1.0;
 
-			// L-shaped marker at each cell's bottom-right corner (8.13).
+			// L-shaped marker at each cell's bottom-right corner.
 			for (int idx = 0; idx < grid_cells; ++idx)
 			{
 				const circle& c     = m_circles[idx];
@@ -1347,7 +1319,6 @@ namespace cbr::activities
 				const float glow    = static_cast<float>(std::max(5.0, c.r * 0.18));
 				const double lx     = c.x + offset;
 				const double ly     = c.y + offset;
-
 				core::overlay_primitive h;
 				h.kind_     = core::overlay_primitive::kind::line;
 				h.x1        = static_cast<float>(lx * csx);
@@ -1357,7 +1328,6 @@ namespace cbr::activities
 				h.color     = color;
 				h.thickness = glow;
 				primitives.push_back(h);
-
 				core::overlay_primitive v;
 				v.kind_     = core::overlay_primitive::kind::line;
 				v.x1        = static_cast<float>(lx * csx);
@@ -1403,7 +1373,6 @@ namespace cbr::activities
 				const double aw = std::max(8.0, m_level_focus.w * 0.20);
 				const double ah = std::max(8.0, aw * 0.70);
 				const std::uint32_t arrow_color = m_level_focus_hit ? IM_COL32(0, 245, 95, 255) : IM_COL32(255, 190, 45, 255);
-
 				core::overlay_primitive tri;
 				tri.kind_ = core::overlay_primitive::kind::triangle_filled;
 				tri.x1    = static_cast<float>((fx - aw) * csx);
@@ -1419,15 +1388,12 @@ namespace cbr::activities
 		m_overlay->publish(std::move(primitives));
 	}
 
-	// ---- 8.7 main loop ----
-
 	void flashing::iterate()
 	{
 		const auto now = std::chrono::steady_clock::now();
 		++m_frame_count;
 		const bool detect_blue = !m_target_ready;
 
-		// 8.7-2: level advance (full-page check when locked, throttled).
 		if (m_circles_ready && m_frame_count % activity_check_interval_frames == 0)
 		{
 			core::frame full;
@@ -1444,10 +1410,7 @@ namespace cbr::activities
 			}
 		}
 
-		// 8.7-3/4: activity check while unlocking, or every Nth frame once locked.
-		// Unconditional once locked: the level-learning phase (detect_blue) must
-		// still notice the page disappearing, otherwise after the minigame ends
-		// the session waits forever for a target that never comes.
+		// Level learning must still notice a page loss, so the check never stops once locked.
 		const bool check_activity = !m_circles_ready || m_frame_count % activity_check_interval_frames == 0;
 		if (check_activity)
 		{
@@ -1463,16 +1426,12 @@ namespace cbr::activities
 					}
 				}
 				++m_lost_frames;
-				// Remember that the page vanished while we awaited the submit
-				// result: its return marks the next round, unlocking 8.7-7.
+				// Page loss while awaiting submit marks the next round: its return unlocks the wait.
 				if (m_target_ready && m_final_submit_at != std::chrono::steady_clock::time_point{})
 				{
 					m_submit_page_lost = true;
 				}
-				// Keep the locked geometry and all runtime state. The round
-				// transition (result screen / next-round fade) hides the page
-				// for a while; clearing here would drop the grid lock and make
-				// the next round unable to resume (legacy behavior).
+				// Keep the grid lock; the round transition only hides the page briefly.
 				return;
 			}
 			if (m_lost_since != std::chrono::steady_clock::time_point{})
@@ -1486,25 +1445,18 @@ namespace cbr::activities
 			m_lost_frames = 0;
 		}
 
-		// 8.7-5: lock the grid pose once we know we are in the activity.
 		if (!m_circles_ready)
 		{
 			auto_locate_roi();
 			return;
 		}
 
-		// 8.7-6: waiting for the column input to settle.
 		if (m_target_ready && m_pending_verify_col >= 0 && now < m_next_input_at)
 		{
 			return;
 		}
 
-		// 8.7-7: awaiting the final submit result. The round transition hides
-		// the page; when it comes back the next round is starting. Do NOT wait
-		// forever on the level-slot change alone - a missing focus frame or an
-		// unchanged slot would deadlock the session. Unlock on "page lost then
-		// back" (set by the miss branch) or on the level change (update_level);
-		// fall back to a hard timeout for seamless transitions.
+		// Unlock the submit wait on page-return, level change, or hard timeout; slot change alone could deadlock.
 		if (m_target_ready && m_final_submit_at != std::chrono::steady_clock::time_point{})
 		{
 			const auto submit_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_final_submit_at).count();
@@ -1534,7 +1486,6 @@ namespace cbr::activities
 			return;
 		}
 
-		// 8.7-8: capture the ROI and read the lit pattern / selection ring.
 		core::frame f;
 		if (!capture_roi(f))
 		{
@@ -1544,20 +1495,15 @@ namespace cbr::activities
 		update_pattern(f);
 		update_selection(f);
 
-		// 8.7-9: flash accumulation only while learning.
 		if (detect_blue)
 		{
 			accumulate_flash();
 		}
 
-		// 8.7-10: replay input.
 		tick_auto_input();
 
-		// 8.7-11: repaint the overlay.
 		publish_overlay();
 	}
-
-	// ---- 8.11 / 8.12 session plumbing ----
 
 	void flashing::reset_for_session()
 	{
@@ -1577,6 +1523,7 @@ namespace cbr::activities
 		m_answer_path            = 0;
 		m_auto_input_enabled     = false;
 		m_pending_verify_col     = -1;
+		m_pending_verify_retries = 0;
 		m_final_submit_at        = std::chrono::steady_clock::time_point{};
 		m_next_input_at          = std::chrono::steady_clock::time_point{};
 		m_last_flash             = 0;
@@ -1593,10 +1540,7 @@ namespace cbr::activities
 		m_level_focus_hit        = false;
 		m_roi                    = {430, 285, 680, 540};
 		m_decoded                = {};
-		if (m_sink)
-		{
-			m_sink->set_status("SR");
-		}
+		// Category is published by session_runner once detection wins.
 	}
 
 	void flashing::clear_level_state()
@@ -1609,6 +1553,7 @@ namespace cbr::activities
 		m_answer_path            = 0;
 		m_auto_input_enabled     = false;
 		m_pending_verify_col     = -1;
+		m_pending_verify_retries = 0;
 		m_final_submit_at        = std::chrono::steady_clock::time_point{};
 		m_next_input_at          = std::chrono::steady_clock::time_point{};
 		m_last_flash             = 0;
@@ -1643,10 +1588,7 @@ namespace cbr::activities
 			iterate();
 			if (m_lost_frames > 0 && m_completed_any_level && !m_activity_visible)
 			{
-				// A page loss after the first completed round means the
-				// minigame ended: the screen changed for good and no new
-				// target will come. Re-detect a few more frames to rule out a
-				// brief flicker, then exit.
+				// After the first completed round a page loss means the minigame ended; a few checks rule out flicker.
 				if (m_lost_frames >= lost_exit_confirm_checks)
 				{
 					if (m_log)
@@ -1658,8 +1600,7 @@ namespace cbr::activities
 			}
 			else if (m_lost_since != std::chrono::steady_clock::time_point{} && !m_activity_visible)
 			{
-				const auto miss_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-				    std::chrono::steady_clock::now() - m_lost_since)
+				const auto miss_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - m_lost_since)
 				                         .count();
 				if (miss_ms >= lost_exit_initial_ms)
 				{
@@ -1670,7 +1611,6 @@ namespace cbr::activities
 					break;
 				}
 			}
-			// Throttle: invisible pages poll slower than locked geometry.
 			if (!m_activity_visible)
 			{
 				Sleep(50);
@@ -1691,7 +1631,7 @@ namespace cbr::activities
 		}
 		if (m_sink)
 		{
-			m_sink->set_status("A2 idle");
+			m_sink->set_behavior("ID"); // idle
 		}
 		return m_runtime->stop_requested() ? core::session_result::stopped : core::session_result::completed;
 	}

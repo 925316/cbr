@@ -16,11 +16,11 @@ namespace cbr::core
 
 	std::string activity_registry::category_of(const activity* target) const
 	{
-		for (std::size_t i = 0; i < m_activities.size(); ++i)
+		for (const auto& entry : m_activities)
 		{
-			if (m_activities[i].get() == target)
+			if (entry.get() == target)
 			{
-				return "A" + std::to_string(i + 1); // registration order == detection order
+				return entry->category_code();
 			}
 		}
 		return "N/A";

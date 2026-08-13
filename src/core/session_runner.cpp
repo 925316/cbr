@@ -17,7 +17,7 @@ namespace cbr::core
 		constexpr DWORD poll_interval_ms     = 250;   // detection poll cadence
 		constexpr int window_miss_limit      = 10;    // ~2.5s of misses before giving up
 
-		void log_worker(cbr::core::logger* log, const char* text)
+		void log_worker(core::logger* log, const char* text)
 		{
 			if (log)
 			{
@@ -84,7 +84,7 @@ namespace cbr::core
 		timeBeginPeriod(1);
 
 		m_runtime.set_running(true);
-		m_status.set_status("detect");
+		m_status.set_status("N/A"); // no category yet; HUD timer starts on the UI side
 		log_worker(m_log, "session: detect");
 
 		const DWORD start_tick = GetTickCount();

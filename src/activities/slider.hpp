@@ -11,8 +11,7 @@
 
 namespace cbr::activities
 {
-	// Slider: a red bar sweeps across a row of white slots; a yellow gap on the
-	// active slot is the alignment target. Pure vision + a single Enter press.
+	// Red bar sweeps white slots; a yellow gap on the active slot is the alignment target.
 	class slider : public core::activity
 	{
 	public:
@@ -21,6 +20,10 @@ namespace cbr::activities
 		core::detection_result detect_active() override;
 		core::session_result run_session() override;
 		void hide_overlay() override;
+		const char* category_code() const override
+		{
+			return "SL"; // HUD category: slider (spec table used A1 as a placeholder)
+		}
 
 	private:
 		// ---- analysis geometry (frame coordinates) ----
@@ -44,17 +47,14 @@ namespace cbr::activities
 			double error = 0.0;
 		};
 
-		// ---- layout detection (7.4) ----
 		bool locate_red_bar(const core::frame& f);
-		std::vector<cbr::common::rect> locate_white_bars(const core::frame& f);
-		bool build_search_cells(const std::vector<cbr::common::rect>& bars);
+		std::vector<common::rect> locate_white_bars(const core::frame& f);
+		bool build_search_cells(const std::vector<common::rect>& bars);
 		yellow_measure measure_yellow_gap_for_bar(const core::frame& f, const slot_model& bar);
 
-		// ---- frame analysis ----
 		bool analyze_frame(const core::frame& f);
 		bool analyze_locked_geometry(const core::frame& f);
 
-		// ---- tracking / prediction (7.5) ----
 		double edge_trigger_error(double velocity, int gap_center_y) const;
 		double estimate_edge_trigger_time(double edge_error, double velocity) const;
 		void add_track_sample(double error);
@@ -62,15 +62,12 @@ namespace cbr::activities
 		bool is_moving() const;
 		bool is_usable_timing(double seconds) const;
 
-		// ---- input / overlay (7.7) ----
 		void press_enter();
 		void publish_overlay(const core::frame& f);
 
-		// ---- scaling (7.8) ----
 		double analysis_scale(const core::frame& f) const;
 		int scaled_px(double value, double scale) const;
 
-		// ---- session state ----
 		bool process_frame(const core::frame& f, bool& out_done);
 
 		core::screen_capture* m_capture          = nullptr;
@@ -83,36 +80,32 @@ namespace cbr::activities
 
 		// ---- geometry lock ----
 		bool m_geometry_locked = false;
-		cbr::common::rect m_red{};
+		common::rect m_red{};
 		std::vector<slot_model> m_slots; // up to 8, sorted by x
 		double m_analysis_scale = 1.0;
 
-		// ---- tracking ----
 		std::vector<track_sample> m_history; // capped at 32
 
 		double m_velocity = 0.0;
 
 		double m_velocity_prior = 0.0; // last bar's signed speed; reused on cold start
 
-		double m_worker_frame_ms = 8.0; // last worker capture cadence; lead source (7.6)
+		double m_worker_frame_ms = 8.0; // last worker capture cadence; press lead source
 
-		// ---- end-to-end latency calibration (session observability) ----
-		// Measured as press -> next bar visible; used only for hit/miss accounting
-		// and logs. The press lead comes from m_worker_frame_ms (7.6), NOT this.
+		// ---- end-to-end latency calibration ----
+		// Measured press -> next bar visible; accounting only - the press lead is m_worker_frame_ms.
 
-		double m_latency_seconds = 0.060; // default 60ms; slow EMA after each press
+		double m_latency_seconds = 0.060; // slow EMA after each press
 
 		int m_latency_sample_count = 0; // 0 = not yet calibrated
 
 		int m_pending_press_bar = -1; // bar pressed; waiting for bar+1 to confirm
 
-		std::chrono::steady_clock::time_point m_press_started_at{}; // when Enter was sent
+		std::chrono::steady_clock::time_point m_press_started_at{};
 
-		// ---- deferred one-shot press (mirror of the old project's QueueImmediate) ----
 		bool m_press_scheduled = false;
 		std::chrono::steady_clock::time_point m_press_at{}; // absolute fire time
 
-		// ---- hit/miss accounting (session observability) ----
 		int m_press_hits   = 0;
 		int m_press_misses = 0;
 #ifndef NDEBUG
@@ -122,12 +115,9 @@ namespace cbr::activities
 		void maybe_dump_frame(const core::frame& f);
 #endif
 
-		// ---- focused capture (7.4/7.6: only grab the tracking region once locked) ----
-		bool m_has_tracking_region = false;  // valid while geometry is locked
-		cbr::common::rect m_tracking_region; // frame coordinates, rebuilt when slots move
-		// Lock baseline: geometry is stored in the frame space of the locking capture.
-		// When we later capture a sub-region, its frame origin moves; these allow
-		// converting locked coords into the current sub-frame (AGENTS 4.6/7.4).
+		bool m_has_tracking_region = false; // valid while geometry is locked
+		common::rect m_tracking_region;     // frame coords; rebuilt when slots move
+		// Geometry lives in the locking capture's frame; sub-region captures shift the origin.
 		int m_lock_screen_x       = 0;
 		int m_lock_screen_y       = 0;
 		int m_lock_frame_w        = 0;
@@ -144,7 +134,7 @@ namespace cbr::activities
 		// ---- state machine ----
 		int m_active_index            = -1; // slot with the yellow gap this frame (-1 none)
 		int m_expected_index          = 0;  // next slot we expect the gap on
-		int m_last_yellow_index       = -1; // last slot that carried the gap
+		int m_last_yellow_index       = -1;
 		int m_miss_frames             = 0;
 		bool m_finish_pending_after_8 = false;
 		std::chrono::steady_clock::time_point m_finish_pending_at{};
@@ -153,5 +143,10 @@ namespace cbr::activities
 		std::chrono::steady_clock::time_point m_last_capture_done{};
 		bool m_had_first_capture = false;
 		bool m_ever_found_yellow = false; // 10s first-search timeout applies only before the first find
+
+		// Consecutive in-game frames with no yellow: clears the stale slot after a few
+		// misses and bounds a permanently-missing gap (board visible, session over).
+		int m_yellow_miss_frames = 0;
+		std::chrono::steady_clock::time_point m_yellow_miss_started_at{};
 	};
 }
