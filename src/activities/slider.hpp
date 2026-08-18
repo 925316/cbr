@@ -109,8 +109,11 @@ namespace cbr::activities
 		int m_press_hits   = 0;
 		int m_press_misses = 0;
 #ifndef NDEBUG
-		// ---- debug frame dump (5s trajectory, ~500ms apart) ----
-		int m_dump_seq = 0;
+		// ---- debug frame dump ----
+		// Phase A: session start trajectory (seq 00..09, ~500ms apart).
+		// Phase B: one keyframe after each Enter press (seq 10..29).
+		int m_dump_seq           = 0;
+		int m_dumped_press_total = -1;
 		std::chrono::steady_clock::time_point m_last_dump_at{};
 		void maybe_dump_frame(const core::frame& f);
 #endif

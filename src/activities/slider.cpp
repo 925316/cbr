@@ -74,12 +74,16 @@ namespace cbr::activities
 			bmp[19] = static_cast<std::uint8_t>((f.width >> 8) & 0xff);
 			bmp[20] = static_cast<std::uint8_t>((f.width >> 16) & 0xff);
 			bmp[21] = static_cast<std::uint8_t>((f.width >> 24) & 0xff);
-			bmp[22] = static_cast<std::uint8_t>((f.height & 0xff) ^ 0xff); // negative height = top-down
-			bmp[23] = static_cast<std::uint8_t>(((f.height >> 8) & 0xff) ^ 0xff);
-			bmp[24] = static_cast<std::uint8_t>(((f.height >> 16) & 0xff) ^ 0xff);
-			bmp[25] = static_cast<std::uint8_t>(((f.height >> 24) & 0xff) ^ 0xff);
-			bmp[26] = 1u;  // planes
-			bmp[28] = 32u; // bpp
+			// Negative height = top-down rows. Note: this is the two's
+			// complement of the height, NOT a bitwise NOT (which would be
+			// one less and corrupt the file so no decoder accepts it).
+			const std::int32_t neg_h = -static_cast<std::int32_t>(f.height);
+			bmp[22]                  = static_cast<std::uint8_t>(neg_h & 0xff);
+			bmp[23]                  = static_cast<std::uint8_t>((neg_h >> 8) & 0xff);
+			bmp[24]                  = static_cast<std::uint8_t>((neg_h >> 16) & 0xff);
+			bmp[25]                  = static_cast<std::uint8_t>((neg_h >> 24) & 0xff);
+			bmp[26]                  = 1u;  // planes
+			bmp[28]                  = 32u; // bpp
 			// Pixel data: frame.bgra is already BGRA, same layout as a 32-bit BMP.
 			std::memcpy(bmp.data() + 54u, f.bgra.data(), data_size);
 
@@ -382,7 +386,7 @@ namespace cbr::activities
 
 	slider::yellow_measure slider::measure_yellow_gap_for_bar(const core::frame& f, const slot_model& bar)
 	{
-		const double scale = m_analysis_scale;
+		const double scale       = m_analysis_scale;
 		const double local_scale = scale / std::max(0.0001, (f.to_screen_x + f.to_screen_y) * 0.5);
 
 		// Locked geometry is in lock-frame space; convert to this sub-frame's local space.
@@ -1112,7 +1116,7 @@ namespace cbr::activities
 		m_ever_found_yellow                                    = true;
 		m_yellow_miss_frames                                   = 0; // found again; streak is over
 		m_slots[static_cast<std::size_t>(active)].gap_center_y = measure.center_y;
-		m_active_index = active;
+		m_active_index                                         = active;
 
 		// Debug: log yellow motion once per ~300ms to pick the tracking target.
 #ifndef NDEBUG
@@ -1121,7 +1125,7 @@ namespace cbr::activities
 			const auto now_obs = std::chrono::steady_clock::now();
 			if (now_obs - last_obs >= std::chrono::milliseconds(300))
 			{
-				last_obs = now_obs;
+				last_obs   = now_obs;
 				int yel_y1 = INT_MAX, yel_y2 = -1, yel_total = 0;
 				const int o_sx1 = std::max(0, to_local_x(f, m_slots[static_cast<std::size_t>(active)].x1));
 				const int o_sx2 = std::min(f.width - 1, to_local_x(f, m_slots[static_cast<std::size_t>(active)].x2));
@@ -1235,8 +1239,8 @@ namespace cbr::activities
 			}
 		}
 
-		const int cursor_target_y = m_velocity >= 0.0 ? m_red.y : m_red.bottom();
-		edge_error                = static_cast<double>(measure.center_y - cursor_target_y);
+		const int cursor_target_y     = m_velocity >= 0.0 ? m_red.y : m_red.bottom();
+		edge_error                    = static_cast<double>(measure.center_y - cursor_target_y);
 		const double trigger_time_sec = estimate_edge_trigger_time(edge_error, m_velocity);
 		const bool trigger_ready      = is_usable_timing(trigger_time_sec);
 		const bool cooled_down        = std::chrono::steady_clock::now() - m_last_press_at >= cooldown_after_press;
@@ -1244,7 +1248,7 @@ namespace cbr::activities
 
 		// Lead = worker capture cadence, not e2e latency: it compensates the frame age
 		// of the gap position we see (one capture interval old).
-		const double lead_sec = std::clamp(m_worker_frame_ms / 1000.0, 0.0, 0.035);
+		const double lead_sec        = std::clamp(m_worker_frame_ms / 1000.0, 0.0, 0.035);
 		const double press_delay_sec = trigger_time_sec - lead_sec;
 
 		// Fire only when imminent so the capture loop keeps refreshing the prediction.
@@ -1292,9 +1296,9 @@ namespace cbr::activities
 			// Prior = reversed press-time motion: the next leg bounces off the same edge.
 			m_velocity_prior = -m_velocity;
 			m_history.clear();
-			m_expected_index = std::min(7, active + 1);
+			m_expected_index    = std::min(7, active + 1);
 			m_pending_press_bar = active; // calibrate when bar+1 shows up
-			m_press_scheduled = false;
+			m_press_scheduled   = false;
 			if (active == 7)
 			{
 				m_finish_pending_after_8 = true;
@@ -1313,13 +1317,15 @@ namespace cbr::activities
 		{
 			return core::detection_result::not_detected;
 		}
-		core::frame f;
-		if (!m_capture->capture_frame(f))
+		// Reuse the frame cached by the detection poll (spec 12.4); do not
+		// run another screen capture here.
+		const core::frame* f = m_capture->latest_full_frame();
+		if (!f)
 		{
 			return core::detection_result::not_detected;
 		}
-		m_analysis_scale = analysis_scale(f);
-		return analyze_frame(f) ? core::detection_result::detected : core::detection_result::not_detected;
+		m_analysis_scale = analysis_scale(*f);
+		return analyze_frame(*f) ? core::detection_result::detected : core::detection_result::not_detected;
 	}
 
 	core::session_result slider::run_session()
@@ -1348,8 +1354,9 @@ namespace cbr::activities
 		m_press_hits             = 0;
 		m_press_misses           = 0;
 #ifndef NDEBUG
-		m_dump_seq     = 0;
-		m_last_dump_at = {};
+		m_dump_seq           = 0;
+		m_dumped_press_total = -1;
+		m_last_dump_at       = {};
 #endif
 
 		m_press_at = {};
@@ -1412,12 +1419,14 @@ namespace cbr::activities
 			}
 			m_last_capture_done = std::chrono::steady_clock::now();
 			m_had_first_capture = true;
-#ifndef NDEBUG
-			maybe_dump_frame(f);
-#endif
 
 			bool done = false;
 			process_frame(f, done);
+#ifndef NDEBUG
+			// After processing: press counters already reflect any Enter sent
+			// this iteration, so a keyframe is captured right after each press.
+			maybe_dump_frame(f);
+#endif
 			if (done)
 			{
 				break;
@@ -1448,19 +1457,33 @@ namespace cbr::activities
 #ifndef NDEBUG
 	void slider::maybe_dump_frame(const core::frame& f)
 	{
-		// Dump a 5s trajectory at 500ms spacing for offline inspection.
-		if (m_dump_seq >= 10)
-		{
-			return;
-		}
+		// Phase A (seq 00..09): session start trajectory, 500ms spacing.
+		// Phase B (seq 10..29): one keyframe right after each Enter press
+		// (captured on the iteration following the press), so offline
+		// inspection can verify alignment and the resulting slot transition.
 		const auto now = std::chrono::steady_clock::now();
-		if (m_dump_seq > 0 && now - m_last_dump_at < std::chrono::milliseconds(500))
+		if (m_dump_seq < 10)
+		{
+			if (m_dump_seq > 0 && now - m_last_dump_at < std::chrono::milliseconds(500))
+			{
+				return;
+			}
+			m_last_dump_at = now;
+			dump_frame_bmp(f, m_dump_seq);
+			++m_dump_seq;
+			return;
+		}
+		if (m_dump_seq >= 30)
 		{
 			return;
 		}
-		m_last_dump_at = now;
-		dump_frame_bmp(f, m_dump_seq);
-		++m_dump_seq;
+		const int press_total = m_press_hits + m_press_misses;
+		if (press_total != m_dumped_press_total)
+		{
+			m_dumped_press_total = press_total;
+			dump_frame_bmp(f, m_dump_seq);
+			++m_dump_seq;
+		}
 	}
 #endif
 

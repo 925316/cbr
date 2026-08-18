@@ -26,12 +26,12 @@ namespace cbr::activities
 {
 	namespace
 	{
-		constexpr int threshold_pct                       = 8;  // cell lit when >= 8% of samples are blue
+		constexpr int threshold_pct                       = 8; // cell lit when >= 8% of samples are blue
 		constexpr int activity_check_interval_frames      = 10;
 		constexpr int selected_stable_frames_before_input = 2;
 		constexpr int level_focus_hide_after_miss_frames  = 5;
 		// Timeout force-reset so the session survives seamless round transitions.
-		constexpr int submit_force_reset_ms = 2500;
+		constexpr int submit_force_reset_ms    = 2500;
 		constexpr int verify_stall_retry_limit = 3; // re-press a stalled non-final column this many times
 		// After a completed round a page loss means the minigame ended; uncompleted sessions get a time budget.
 		constexpr int lost_exit_initial_ms         = 2000;
@@ -123,8 +123,8 @@ namespace cbr::activities
 		const double scale = analysis_scale(f);
 		const int min_run  = scaled_px(274, scale);
 		const int max_gap  = scaled_px(18, scale);
-		const int bar_h    = scaled_px(21, scale);  // live bars are 23px at 1080p
-		const int x_merge = scaled_px(12, scale); // decoded block sits 25px right of the signal bar
+		const int bar_h    = scaled_px(21, scale); // live bars are 23px at 1080p
+		const int x_merge  = scaled_px(12, scale); // decoded block sits 25px right of the signal bar
 
 		// Bars live in the upper half; skip the top border and the bottom text strip.
 		const int y_begin = std::max(80, f.height * 8 / 100);
@@ -927,11 +927,18 @@ namespace cbr::activities
 		{
 			return false;
 		}
+		// The session loop calls this: it needs a fresh capture because no
+		// detection poll is refreshing the cached frame while a session runs.
 		core::frame f;
 		if (!m_capture->capture_frame(f))
 		{
 			return false;
 		}
+		return is_activity_visible(f);
+	}
+
+	bool flashing::is_activity_visible(const core::frame& f)
+	{
 		m_analysis_scale                  = analysis_scale(f);
 		const std::vector<white_bar> bars = find_white_bars(f);
 		const white_bar signal            = find_signal_repeater_bar(bars, f.height);
@@ -1202,13 +1209,13 @@ namespace cbr::activities
 				{
 					m_completed_any_level = true;
 					m_final_submit_at     = now;
-if (m_sink)
-				{
-				m_sink->set_behavior("DN"); // done
+					if (m_sink)
+					{
+						m_sink->set_behavior("DN"); // done
+					}
+					return;
 				}
-				return;
 			}
-		}
 			else
 			{
 				// Cursor never left the pending column: the press was lost or misdetected.
@@ -1274,8 +1281,8 @@ if (m_sink)
 			m_log->logf("flashing: sent col %d (row %d -> %d, %zu keys), verify=%d", selected_col, selected_row, target_row, keys.size(), selected_col >= last_target_col ? 1 : 0);
 		}
 
-		const int settle_ms = static_cast<int>(keys.size()) * (tap_hold_ms + tap_gap_ms) + 120;
-		m_next_input_at     = now + std::chrono::milliseconds(settle_ms);
+		const int settle_ms  = static_cast<int>(keys.size()) * (tap_hold_ms + tap_gap_ms) + 120;
+		m_next_input_at      = now + std::chrono::milliseconds(settle_ms);
 		m_pending_verify_col = selected_col;
 		if (m_pending_verify_col >= last_target_col)
 		{
@@ -1283,7 +1290,7 @@ if (m_sink)
 			m_final_submit_at     = now;
 			if (m_sink)
 			{
-					m_sink->set_behavior("DN"); // done
+				m_sink->set_behavior("DN"); // done
 			}
 		}
 	}
@@ -1301,88 +1308,56 @@ if (m_sink)
 			const double csx = m_lock_to_screen_x > 0.0 ? m_lock_to_screen_x : 1.0;
 			const double csy = m_lock_to_screen_y > 0.0 ? m_lock_to_screen_y : 1.0;
 
-			// L-shaped marker at each cell's bottom-right corner.
+			// Blue rings mark what the AI believes: while the sequence plays the
+			// ring chases the lit cell (thick, short-lived); once the target is
+			// locked it outlines every answer cell (thin, persistent). The two
+			// phases never overlap, so the ring color stays unambiguous.
 			for (int idx = 0; idx < grid_cells; ++idx)
 			{
-				const circle& c     = m_circles[idx];
-				std::uint32_t color = IM_COL32(0, 230, 80, 255); // idle
-				if (has_bit(m_current_pattern, idx))
+				const circle& c      = m_circles[idx];
+				const bool lit       = has_bit(m_current_pattern, idx);
+				const bool in_answer = has_bit(m_answer_path, idx);
+				if (!lit && !in_answer)
 				{
-					color = IM_COL32(255, 40, 40, 255); // lit this frame
+					continue;
 				}
-				if (has_bit(m_answer_path, idx))
-				{
-					color = IM_COL32(40, 170, 255, 255); // locked answer covers
-				}
-				const double offset = std::max(6.0, c.r * 0.21);
-				const double len    = std::max(10.0, c.r * 0.38);
-				const float glow    = static_cast<float>(std::max(5.0, c.r * 0.18));
-				const double lx     = c.x + offset;
-				const double ly     = c.y + offset;
-				core::overlay_primitive h;
-				h.kind_     = core::overlay_primitive::kind::line;
-				h.x1        = static_cast<float>(lx * csx);
-				h.y1        = static_cast<float>(ly * csy);
-				h.x2        = static_cast<float>((lx + len) * csx);
-				h.y2        = static_cast<float>(ly * csy);
-				h.color     = color;
-				h.thickness = glow;
-				primitives.push_back(h);
-				core::overlay_primitive v;
-				v.kind_     = core::overlay_primitive::kind::line;
-				v.x1        = static_cast<float>(lx * csx);
-				v.y1        = static_cast<float>(ly * csy);
-				v.x2        = static_cast<float>(lx * csx);
-				v.y2        = static_cast<float>((ly + len) * csy);
-				v.color     = color;
-				v.thickness = glow;
-				primitives.push_back(v);
+				core::overlay_primitive ring;
+				ring.kind_       = core::overlay_primitive::kind::circle;
+				ring.x1          = static_cast<float>(c.x * csx);
+				ring.y1          = static_cast<float>(c.y * csy);
+				const double pad = lit ? std::max(5.0, c.r * 0.16) : std::max(3.0, c.r * 0.10);
+				ring.radius      = static_cast<float>((c.r + pad) * csx);
+				ring.color       = IM_COL32(40, 170, 255, 255); // answer / prediction
+				ring.thickness   = lit ? 4.0f : 2.5f;
+				primitives.push_back(ring);
 			}
 
-			// Selection ring: yellow double-rail bracket with caps, right of the cell.
+			// Solid yellow fill inside the game cursor ring marks the selected cell.
 			if (m_selected_index >= 0 && m_selected_index < grid_cells)
 			{
-				const circle& c            = m_circles[m_selected_index];
-				const double bx            = c.x + c.r + std::max(22.0, c.r * 0.80);
-				const double half          = std::max(16.0, c.r * 0.52);
-				const double rail          = std::max(6.0, c.r * 0.18);
-				const std::uint32_t yellow = IM_COL32(255, 240, 40, 255);
-
-				auto add_bracket = [&](double x1, double x2, double y1, double y2) {
-					core::overlay_primitive seg;
-					seg.kind_     = core::overlay_primitive::kind::line;
-					seg.x1        = static_cast<float>(x1 * csx);
-					seg.y1        = static_cast<float>(y1 * csy);
-					seg.x2        = static_cast<float>(x2 * csx);
-					seg.y2        = static_cast<float>(y2 * csy);
-					seg.color     = yellow;
-					seg.thickness = 2.0f;
-					primitives.push_back(seg);
-				};
-				add_bracket(bx, bx, c.y - half, c.y + half);               // left rail
-				add_bracket(bx + rail, bx + rail, c.y - half, c.y + half); // right rail
-				add_bracket(bx, bx + rail, c.y - half, c.y - half);        // top cap
-				add_bracket(bx, bx + rail, c.y + half, c.y + half);        // bottom cap
+				const circle& c = m_circles[m_selected_index];
+				core::overlay_primitive fill;
+				fill.kind_  = core::overlay_primitive::kind::circle_filled;
+				fill.x1     = static_cast<float>(c.x * csx);
+				fill.y1     = static_cast<float>(c.y * csy);
+				fill.radius = static_cast<float>(c.r * 0.88 * csx); // keep the game ring visible
+				fill.color  = IM_COL32(255, 215, 40, 255);
+				primitives.push_back(fill);
 			}
 
-			// Level focus arrow: inverted triangle below the focus frame.
+			// Level focus: rounded outline on the focus frame instead of an arrow.
 			if (m_level_focus.w > 0 && m_level_focus.h > 0)
 			{
-				const double fx = m_level_focus.cx();
-				const double fy = m_level_focus.bottom();
-				const double aw = std::max(8.0, m_level_focus.w * 0.20);
-				const double ah = std::max(8.0, aw * 0.70);
-				const std::uint32_t arrow_color = m_level_focus_hit ? IM_COL32(0, 245, 95, 255) : IM_COL32(255, 190, 45, 255);
-				core::overlay_primitive tri;
-				tri.kind_ = core::overlay_primitive::kind::triangle_filled;
-				tri.x1    = static_cast<float>((fx - aw) * csx);
-				tri.y1    = static_cast<float>(fy * csy);
-				tri.x2    = static_cast<float>((fx + aw) * csx);
-				tri.y2    = static_cast<float>(fy * csy);
-				tri.x3    = static_cast<float>(fx * csx);
-				tri.y3    = static_cast<float>((fy + ah) * csy);
-				tri.color = arrow_color;
-				primitives.push_back(tri);
+				core::overlay_primitive frame;
+				frame.kind_     = core::overlay_primitive::kind::rect;
+				frame.x1        = static_cast<float>(m_level_focus.x * csx);
+				frame.y1        = static_cast<float>(m_level_focus.y * csy);
+				frame.x2        = static_cast<float>(m_level_focus.right() * csx);
+				frame.y2        = static_cast<float>(m_level_focus.bottom() * csy);
+				frame.rounding  = 6.0f;
+				frame.thickness = 2.5f;
+				frame.color     = m_level_focus_hit ? IM_COL32(0, 245, 95, 255) : IM_COL32(255, 190, 45, 255);
+				primitives.push_back(frame);
 			}
 		}
 		m_overlay->publish(std::move(primitives));
@@ -1573,7 +1548,14 @@ if (m_sink)
 
 	core::detection_result flashing::detect_active()
 	{
-		return is_activity_visible() ? core::detection_result::detected : core::detection_result::not_detected;
+		// Reuse the frame cached by the detection poll (spec 12.4); do not
+		// run another screen capture here.
+		const core::frame* f = m_capture ? m_capture->latest_full_frame() : nullptr;
+		if (!f)
+		{
+			return core::detection_result::not_detected;
+		}
+		return is_activity_visible(*f) ? core::detection_result::detected : core::detection_result::not_detected;
 	}
 
 	core::session_result flashing::run_session()

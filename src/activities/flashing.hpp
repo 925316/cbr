@@ -63,7 +63,8 @@ namespace cbr::activities
 		int detect_level_slot(const common::rect& block, const common::rect& focus) const;
 		void update_observed_level_slot(int slot);
 
-		bool is_activity_visible();
+		bool is_activity_visible();                     // fresh capture (session loop)
+		bool is_activity_visible(const core::frame& f); // analyze a given frame (detection poll)
 		bool auto_locate_roi();
 		bool capture_roi(core::frame& f) const;
 		void update_pattern(const core::frame& f);
@@ -118,14 +119,14 @@ namespace cbr::activities
 		std::chrono::steady_clock::time_point m_lost_since{}; // first page-miss timestamp
 		bool m_completed_any_level      = false;
 		bool m_submit_page_lost         = false;
-		std::uint32_t m_current_pattern = 0;                  // cells lit this frame (bitmask)
+		std::uint32_t m_current_pattern = 0; // cells lit this frame (bitmask)
 		int m_selected_index            = -1;
 		int m_selected_stable_frames    = 0;
 
-		bool m_target_ready         = false;
-		std::uint32_t m_target      = 0; // locked pattern to replay
-		std::uint32_t m_answer_path = 0;
-		bool m_auto_input_enabled   = false;
+		bool m_target_ready          = false;
+		std::uint32_t m_target       = 0; // locked pattern to replay
+		std::uint32_t m_answer_path  = 0;
+		bool m_auto_input_enabled    = false;
 		int m_pending_verify_col     = -1;
 		int m_pending_verify_retries = 0; // bounded re-presses of a stalled pending column
 		std::chrono::steady_clock::time_point m_final_submit_at{};

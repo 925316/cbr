@@ -19,6 +19,8 @@ namespace cbr::core
 			rect_filled,     // filled rect
 			line,            // line (x1,y1)-(x2,y2) with thickness
 			triangle_filled, // filled triangle (x1,y1)(x2,y2)(x3,y3)
+			circle,          // outline circle at (x1,y1) with radius + thickness
+			circle_filled,   // filled circle at (x1,y1) with radius
 			text,            // text at (x1,y1) in the overlay font
 		};
 
@@ -32,7 +34,9 @@ namespace cbr::core
 		std::uint32_t color = 0xFFFFFFFF; // IM_COL32 (RGBA, alpha ignored on background)
 		float rounding      = 0.0f;
 		float thickness     = 1.0f;
-		std::string text; // text kind only
+		float radius        = 0.0f; // circle / circle_filled only
+		int segments        = 0;    // circle tessellation; 0 lets imgui pick
+		std::string text;           // text kind only
 	};
 
 	// Mutex-protected shared drawing state between the worker (writer) and the

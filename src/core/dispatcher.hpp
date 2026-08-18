@@ -11,8 +11,8 @@ namespace cbr::core
 	class status_sink
 	{
 	public:
-		virtual ~status_sink()                     = default;
-		virtual void set_status(std::string text)  = 0;
+		virtual ~status_sink()                      = default;
+		virtual void set_status(std::string text)   = 0;
 		virtual void set_behavior(std::string text) = 0;
 	};
 
@@ -26,7 +26,7 @@ namespace cbr::core
 		dispatcher(const dispatcher&)            = delete;
 		dispatcher& operator=(const dispatcher&) = delete;
 
-		void set_ui_thread_id(DWORD thread_id);                   // UI thread, before the worker starts
+		void set_ui_thread_id(DWORD thread_id); // UI thread, before the worker starts
 		void set_status(std::string text) override;
 		void set_behavior(std::string text) override;
 		void handle_status_message(WPARAM wparam, LPARAM lparam); // UI thread, WM_APP+1 handler

@@ -139,6 +139,12 @@ namespace cbr::overlay
 			case core::overlay_primitive::kind::triangle_filled:
 				draw->AddTriangleFilled(a, b, ImVec2(p.x3, p.y3), color);
 				break;
+			case core::overlay_primitive::kind::circle:
+				draw->AddCircle(a, p.radius, color, p.segments, p.thickness);
+				break;
+			case core::overlay_primitive::kind::circle_filled:
+				draw->AddCircleFilled(a, p.radius, color, p.segments);
+				break;
 			case core::overlay_primitive::kind::text:
 				draw->AddText(m_renderer.status_font(), m_renderer.status_font()->FontSize, a, color, p.text.c_str());
 				break;

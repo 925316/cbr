@@ -1,3 +1,4 @@
+#include "activities/choose_fingerprint.hpp"
 #include "activities/common/input_simulator.hpp"
 #include "activities/flashing.hpp"
 #include "activities/slider.hpp"
@@ -121,6 +122,33 @@ namespace cbr
 			return FALSE;
 		}
 
+		// Debug builds dump activity frames (*_dbg_*.bmp) next to the exe so
+		// offline pixel analysis can inspect a failing moment. A fresh process
+		// should start from a clean slate: remove dumps left by previous runs.
+		// Logs are intentionally kept - only frame dumps are deleted.
+		void cleanup_previous_dumps()
+		{
+			wchar_t exe_path[MAX_PATH] = {};
+			GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
+			std::wstring dir(exe_path);
+			const auto slash = dir.find_last_of(L"\\/");
+			if (slash != std::wstring::npos)
+			{
+				dir.resize(slash + 1);
+			}
+			WIN32_FIND_DATAW fd{};
+			HANDLE h = FindFirstFileW((dir + L"*_dbg_*.bmp").c_str(), &fd);
+			if (h == INVALID_HANDLE_VALUE)
+			{
+				return;
+			}
+			do
+			{
+				DeleteFileW((dir + fd.cFileName).c_str());
+			} while (FindNextFileW(h, &fd));
+			FindClose(h);
+		}
+
 		LONG WINAPI crash_seh_filter(EXCEPTION_POINTERS* /*info*/)
 		{
 			crash_write_stack("unhandled exception");
@@ -215,6 +243,9 @@ namespace cbr
 			SetProcessDPIAware(); // fallback for older builds
 		}
 
+		// Remove frame dumps from previous runs; cbr.log and crash logs stay.
+		cleanup_previous_dumps();
+
 		core::logger logger;
 		logger.log("cbr starting");
 
@@ -264,6 +295,16 @@ namespace cbr
 		flashing_context.overlay     = &overlay_store;
 		flashing_context.input       = &input;
 		registry.add<activities::flashing>(flashing_context);
+
+		core::activity_context choose_context;
+		choose_context.capture     = &capture;
+		choose_context.runtime     = &runtime;
+		choose_context.preferences = &preferences;
+		choose_context.log         = &logger;
+		choose_context.sink        = &dispatcher;
+		choose_context.overlay     = &overlay_store;
+		choose_context.input       = &input;
+		registry.add<activities::choose_fingerprint>(choose_context);
 
 		core::session_runner runner(capture, registry, runtime, dispatcher, &logger);
 

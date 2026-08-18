@@ -111,6 +111,16 @@ namespace cbr::core
 			}
 			window_miss = 0;
 
+			// One full-window capture per detection poll; every module's
+			// detect_active() reuses this cached frame (spec 12.4), so a poll
+			// never runs more than a single StretchBlt.
+			core::frame probe;
+			if (!m_capture.capture_frame(probe))
+			{
+				Sleep(poll_interval_ms);
+				continue;
+			}
+
 			activity* selected = m_registry.detect_in_order();
 			if (selected)
 			{

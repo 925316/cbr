@@ -293,11 +293,24 @@ namespace cbr::core
 		out.bgra.resize(static_cast<size_t>(width) * height);
 
 		std::memcpy(out.bgra.data(), t_capture_resources.pixels, out.bgra.size() * sizeof(std::uint32_t));
+		if (!region)
+		{
+			// Cache the full-window capture so a detection poll can hand the
+			// same frame to every module (spec 12.4: one StretchBlt per poll).
+			m_latest_full     = out;
+			m_has_latest_full = true;
+		}
 		return true;
+	}
+
+	const frame* screen_capture::latest_full_frame() const
+	{
+		return m_has_latest_full ? &m_latest_full : nullptr;
 	}
 
 	void screen_capture::clear_target_window()
 	{
 		m_has_client_rect = false;
+		m_has_latest_full = false;
 	}
 } // namespace cbr::core
