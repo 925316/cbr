@@ -11,7 +11,7 @@ namespace cbr::core
 	{
 		if (!m_ui_thread_id)
 		{
-			return; // UI thread not registered yet; nothing to post to
+			return;
 		}
 		auto* payload = new std::string(std::move(text));
 		if (!PostThreadMessageW(m_ui_thread_id, status_message, 0, reinterpret_cast<LPARAM>(payload)))
@@ -24,28 +24,27 @@ namespace cbr::core
 	{
 		if (!m_ui_thread_id)
 		{
-			return; // UI thread not registered yet; nothing to post to
+			return;
 		}
 		auto* payload = new std::string(std::move(text));
 		if (!PostThreadMessageW(m_ui_thread_id, status_message, 1, reinterpret_cast<LPARAM>(payload)))
 		{
-			delete payload; // post failed; do not leak
+			delete payload;
 		}
 	}
 
 	void dispatcher::handle_status_message(WPARAM wparam, LPARAM lparam)
 	{
-		// Take ownership of the payload posted by the worker and release it.
 		auto* payload = reinterpret_cast<std::string*>(lparam);
 		if (payload)
 		{
 			if (wparam == 1)
 			{
-				m_behavior = std::move(*payload); // behavior lane
+				m_behavior = std::move(*payload);
 			}
 			else
 			{
-				m_status = std::move(*payload); // category lane
+				m_status = std::move(*payload);
 			}
 			delete payload;
 		}

@@ -10,8 +10,6 @@ struct ImFont;
 
 namespace cbr::overlay
 {
-	// Main HUD window: a single status line ("N/A F5" idle, "SR DN 1.3s" running,
-	// "N/A SR 16.3s" finished) drawn by imgui over a translucent rounded panel.
 	class hud
 	{
 	public:
@@ -24,10 +22,8 @@ namespace cbr::overlay
 		void destroy();
 		void show();
 
-		// Called from the render loop every frame: returns true when rendered.
 		bool draw_frame();
 
-		// Window message handler for the HUD WndProc; drives imgui input.
 		LRESULT handle_message(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam);
 
 		HWND hwnd() const
@@ -39,16 +35,13 @@ namespace cbr::overlay
 			return m_renderer;
 		}
 
-		// Called by session_runner (Worker thread) via dispatcher / UI thread.
-		// Sets the status line content. category is a two-letter module code
-		// ("SL", "SR", ...) or "N/A"; behavior is a two-letter state code.
+		// Called from the Worker thread via dispatcher; category is a two-letter module code or "N/A", behavior a two-letter state code.
 		void set_status(std::string category, std::string behavior);
-		void set_behavior(std::string behavior); // running-state code only, keeps the category
+		void set_behavior(std::string behavior);
 		void set_timer_text(std::string text);
-		void set_finished(); // lock the finished line (keeps category + timer)
+		void set_finished();
 		void clear_running_state();
 
-		// Whether a real module category (two-letter code, not "N/A") is set.
 		bool has_category() const
 		{
 			return !m_category.empty() && m_category != "N/A";
@@ -65,9 +58,9 @@ namespace cbr::overlay
 		bool m_created = false;
 
 		core::logger* m_logger = nullptr;
-		std::string m_category;   // two-letter module code or "N/A"
-		std::string m_behavior;   // module behavior code, possibly empty
-		std::string m_timer_text; // "1.3s" etc, empty when not timing
-		bool m_finished = false;  // finished line locked: "N/A <category> <timer>"
+		std::string m_category;
+		std::string m_behavior;
+		std::string m_timer_text;
+		bool m_finished = false;
 	};
 }

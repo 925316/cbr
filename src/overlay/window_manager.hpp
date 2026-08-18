@@ -17,11 +17,8 @@ namespace cbr::core
 
 namespace cbr::overlay
 {
-	// Owns the two overlay windows (HUD + game overlay): registers the window
-	// classes, creates them, and syncs the overlay to the game window every
-	// frame (UI thread only). No hidden message-only window is needed: hotkeys
-	// are registered at thread level and status messages arrive via
-	// PostThreadMessageW on the UI thread queue.
+	// Owns the two overlay windows; UI thread only. No hidden message-only window:
+	// hotkeys are registered at thread level and status arrives via PostThreadMessageW.
 	class window_manager
 	{
 	public:
@@ -30,8 +27,8 @@ namespace cbr::overlay
 		window_manager& operator=(const window_manager&) = delete;
 		~window_manager();
 
-		bool create_all(HINSTANCE instance); // create HUD + overlay + init their renderers
-		void destroy_all();                  // destroy all HWNDs (UI thread)
+		bool create_all(HINSTANCE instance);
+		void destroy_all();
 
 		HWND hud_wnd() const
 		{
@@ -55,26 +52,21 @@ namespace cbr::overlay
 			return m_hotkey;
 		}
 
-		// Follow the game window with the overlay (5.8). Call every frame.
 		void sync_overlay_to_game_window();
 
-		// Invoked on the UI thread when the hotkey fires (channel 1 or 2).
 		void set_hotkey_callback(std::function<void()> callback);
 
-		// Called from the message loop when WM_APP+1 arrives on the UI thread queue.
+		// Call when WM_APP+1 arrives on the UI thread queue.
 		void handle_status_message(WPARAM wparam, LPARAM lparam);
 
-		// Poll fallback: call every frame; returns true on a rising edge.
+		// Returns true on a rising edge; call every frame.
 		bool poll_hotkey_edge();
 
-		// Fires the hotkey callback (channel 1 or 2).
 		void notify_hotkey();
 
 	private:
 		void logf(const char* format, ...);
 
-		// 5.9 find_window_rect_by_exe: visible, not hud/overlay, no owner,
-		// >=100x100, process exe name matches "GTA5*.exe" case-insensitively.
 		bool find_game_window_rect(RECT& out) const;
 
 		core::logger* m_logger = nullptr;

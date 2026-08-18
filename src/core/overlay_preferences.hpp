@@ -4,7 +4,6 @@
 
 namespace cbr::core
 {
-	// UI preferences (overlay toggle) kept separate from worker lifecycle state.
 	class overlay_preferences
 	{
 	public:

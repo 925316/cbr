@@ -33,9 +33,7 @@ namespace cbr::overlay
 		if (!create_swap_chain(width, height))
 		{
 			logf("renderer: swap chain creation failed");
-			// No imgui context exists yet, so shutdown() only unwinds the
-			// device context acquired above (create_swap_chain already cleaned
-			// up its own members on its failure paths).
+			// No imgui context exists yet; shutdown() only unwinds the device context acquired above.
 			shutdown();
 			return false;
 		}
@@ -45,8 +43,6 @@ namespace cbr::overlay
 		ImGuiIO& io    = ImGui::GetIO();
 		io.IniFilename = nullptr; // never persist window state to disk
 
-		// Status face: 18px Consolas bold. Keep the returned pointer so the
-		// HUD never has to guess which slot in io.Fonts->Fonts a face is in.
 		m_status_font = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consolab.ttf", 18.0f);
 		if (!m_status_font)
 		{
@@ -54,7 +50,6 @@ namespace cbr::overlay
 			m_status_font = io.Fonts->AddFontDefault();
 		}
 
-		// Large timer face, loaded separately from the status face.
 		m_timer_font = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consolab.ttf", 32.0f);
 		if (!m_timer_font)
 		{
@@ -122,10 +117,7 @@ namespace cbr::overlay
 		desc.BufferUsage        = DXGI_USAGE_RENDER_TARGET_OUTPUT;
 		desc.BufferCount        = 2;
 		desc.Scaling            = DXGI_SCALING_STRETCH;
-		// Per-pixel alpha only works through DirectComposition;
-		// CreateSwapChainForHwnd rejects PREMULTIPLIED with
-		// DXGI_ERROR_INVALID_CALL (0x887A0001). Composition forces
-		// the flip model, and flip model needs >= 2 buffers.
+		// Per-pixel alpha requires DirectComposition; CreateSwapChainForHwnd rejects PREMULTIPLIED, composition forces the flip model, and flip model needs >= 2 buffers.
 		desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
 		desc.AlphaMode  = DXGI_ALPHA_MODE_PREMULTIPLIED;
 		desc.Flags      = 0;
@@ -208,8 +200,6 @@ namespace cbr::overlay
 			m_rtv->Release();
 			m_rtv = nullptr;
 		}
-		// Detach the visual from the swap chain first, then tear down the
-		// composition objects before the swap chain itself.
 		if (m_dcomp_vis)
 		{
 			m_dcomp_vis->SetContent(nullptr);
@@ -247,19 +237,15 @@ namespace cbr::overlay
 		ImGui::Render();
 		if (!m_context || !m_rtv || !m_swap_chain)
 		{
-			// Same guard as present_clear(): a failed ResizeBuffers with no
-			// GetBuffer fallback leaves m_rtv null, and render() must not
-			// dereference it.
+			// Same guard as present_clear(): a failed ResizeBuffers can leave m_rtv null.
 			return;
 		}
 		m_context->OMSetRenderTargets(1, &m_rtv, nullptr);
-		// Clear to fully transparent so the composited result is a clean
-		// overlay: DComp hit-tests and blends by alpha, and a dirty back
-		// buffer would show garbage behind the imgui content.
+		// Clear to fully transparent: DComp hit-tests and blends by alpha, and a dirty buffer shows garbage.
 		const float clear_color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 		m_context->ClearRenderTargetView(m_rtv, clear_color);
 		ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-		m_swap_chain->Present(1, 0); // vsync on
+		m_swap_chain->Present(1, 0);
 	}
 
 	void renderer::present_clear()
@@ -273,7 +259,7 @@ namespace cbr::overlay
 		const float clear_color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 		m_context->OMSetRenderTargets(1, &m_rtv, nullptr);
 		m_context->ClearRenderTargetView(m_rtv, clear_color);
-		m_swap_chain->Present(1, 0); // vsync on
+		m_swap_chain->Present(1, 0);
 	}
 	void renderer::resize_buffers(int width, int height)
 	{
@@ -281,19 +267,15 @@ namespace cbr::overlay
 		{
 			return;
 		}
-		// Flip model: back buffer 0 must be unreferenced when ResizeBuffers
-		// runs - an outstanding RTV makes DXGI fail the call. Release first,
-		// rebuild after (this order is mandatory; the old code resized with a
-		// live RTV and silently failed, leaving the overlay at its creation
-		// size and the annotations invisible).
+		// Flip model: back buffer 0 must be unreferenced when ResizeBuffers runs;
+		// an outstanding RTV makes DXGI fail the call.
 		if (m_rtv)
 		{
 			m_rtv->Release();
 			m_rtv = nullptr;
 		}
-		// BufferCount 0 keeps the existing count; DXGI_FORMAT_UNKNOWN keeps the
-		// creation format. On failure the old buffers stay valid: rebuild the
-		// RTV against them so render() keeps presenting instead of crashing.
+		// BufferCount 0 keeps the existing count; DXGI_FORMAT_UNKNOWN keeps the creation format.
+		// On failure the old buffers stay valid; rebuild the RTV against them so render() keeps presenting.
 		if (FAILED(m_swap_chain->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height), DXGI_FORMAT_UNKNOWN, 0)))
 		{
 			logf("renderer: ResizeBuffers(%d,%d) failed", width, height);
@@ -313,7 +295,6 @@ namespace cbr::overlay
 		{
 			m_dcomp->Commit();
 		}
-		// Recreate the RTV against the new back buffer.
 		ID3D11Texture2D* back_buffer = nullptr;
 		if (SUCCEEDED(m_swap_chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer))))
 		{

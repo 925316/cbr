@@ -4,8 +4,6 @@
 
 namespace cbr::core
 {
-	// Lifecycle state shared between the UI thread and the worker thread.
-	// session_runner is the only object that writes running / stop_requested.
 	class runtime_control
 	{
 	public:

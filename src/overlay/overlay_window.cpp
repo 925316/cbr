@@ -14,7 +14,7 @@ namespace cbr::overlay
 		{
 			switch (message)
 			{
-			case WM_NCHITTEST: return HTTRANSPARENT; // click-through
+			case WM_NCHITTEST: return HTTRANSPARENT;
 			default: break;
 			}
 			return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -45,9 +45,7 @@ namespace cbr::overlay
 			return false;
 		}
 
-		// WS_EX_LAYERED is required for DComp hit-testing; WS_EX_TRANSPARENT
-		// passes mouse input through. Without layered, DWM treats the whole
-		// window as an opaque rect that swallows every click.
+		// WS_EX_LAYERED enables DComp hit-testing; WS_EX_TRANSPARENT passes mouse input through.
 		m_hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, overlay_class_name, L"cbr overlay", WS_POPUP, 0, 0, width, height, nullptr, nullptr, instance, nullptr);
 		if (!m_hwnd)
 		{
@@ -106,9 +104,6 @@ namespace cbr::overlay
 			RECT wr{};
 			GetWindowRect(m_hwnd, &wr);
 			const DWORD now_tick = GetTickCount();
-			// Log throttled to one entry per 500ms, only when there is draw data
-			// (the previous expression mixed && and || without parens, so it also
-			// logged every 500ms when nothing was drawn - pure log noise).
 			if (has_draw && !primitives.empty() && now_tick - m_last_draw_log_ms >= 500)
 			{
 				m_logger->logf("overlay draw: take=%d n=%zu visible=%d rect=(%d,%d,%d,%d)", has_draw ? 1 : 0, primitives.size(), visible ? 1 : 0, wr.left, wr.top, wr.right, wr.bottom);
@@ -118,8 +113,7 @@ namespace cbr::overlay
 #endif
 		if (!has_draw || primitives.empty())
 		{
-			// Nothing to draw: present a fully transparent frame so DWM
-			// keeps the overlay click-through and the buffer stays clean.
+			// Present a fully transparent frame to keep the overlay click-through.
 			m_renderer.present_clear();
 			return true;
 		}

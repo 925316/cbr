@@ -31,9 +31,6 @@ namespace cbr::common
 		}
 	};
 
-	// Sort by area descending, drop rects whose center is within tolerance and
-	// whose width/height differ by at most max(tolerance, 8% of the kept rect),
-	// then sort the survivors by (y, x) ascending.
 	inline std::vector<rect> dedupe_rects(std::vector<rect> input, int tolerance)
 	{
 		std::sort(input.begin(), input.end(), [](const rect& a, const rect& b) {

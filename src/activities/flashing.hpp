@@ -24,7 +24,7 @@ namespace cbr::activities
 		void hide_overlay() override;
 		const char* category_code() const override
 		{
-			return "SR"; // HUD category: signal repeater (spec table used A2 as a placeholder)
+			return "SR";
 		}
 
 	private:
@@ -41,7 +41,7 @@ namespace cbr::activities
 			int score = 0;
 		};
 
-		// A white title bar (frame coordinates).
+		// Frame coordinates.
 		struct white_bar
 		{
 			common::rect rect;
@@ -89,7 +89,6 @@ namespace cbr::activities
 		int to_lock_y(const core::frame& f, int local_y) const;
 		int lock_size_to_lock(double local_px, const core::frame& f) const;
 
-		// ---- dependencies (injected) ----
 		core::screen_capture* m_capture          = nullptr;
 		core::runtime_control* m_runtime         = nullptr;
 		core::overlay_preferences* m_preferences = nullptr;
@@ -98,25 +97,23 @@ namespace cbr::activities
 		core::overlay_state_store* m_overlay     = nullptr;
 		core::input_simulator* m_input           = nullptr;
 
-		// ---- geometry (lock frame space) ----
 		bool m_circles_ready = false;
 		std::array<circle, grid_cells> m_circles{};
 		int m_circle_radius = 0;
 		common::rect m_roi{430, 285, 680, 540}; // frame coords
-		common::rect m_decoded{};               // decoded digits bar (lock coords)
-		common::rect m_level_focus{};           // level focus frame (lock coords)
-		bool m_level_focus_hit    = false;      // detected this update
+		common::rect m_decoded{};               // lock coords
+		common::rect m_level_focus{};           // lock coords
+		bool m_level_focus_hit    = false;
 		double m_analysis_scale   = 1.0;
 		int m_lock_screen_x       = 0;
 		int m_lock_screen_y       = 0;
 		double m_lock_to_screen_x = 1.0;
 		double m_lock_to_screen_y = 1.0;
 
-		// ---- per-session state ----
 		int m_frame_count       = 0;
 		bool m_activity_visible = false;
 		int m_lost_frames       = 0;
-		std::chrono::steady_clock::time_point m_lost_since{}; // first page-miss timestamp
+		std::chrono::steady_clock::time_point m_lost_since{};
 		bool m_completed_any_level      = false;
 		bool m_submit_page_lost         = false;
 		std::uint32_t m_current_pattern = 0; // cells lit this frame (bitmask)
@@ -124,11 +121,11 @@ namespace cbr::activities
 		int m_selected_stable_frames    = 0;
 
 		bool m_target_ready          = false;
-		std::uint32_t m_target       = 0; // locked pattern to replay
+		std::uint32_t m_target       = 0;
 		std::uint32_t m_answer_path  = 0;
 		bool m_auto_input_enabled    = false;
 		int m_pending_verify_col     = -1;
-		int m_pending_verify_retries = 0; // bounded re-presses of a stalled pending column
+		int m_pending_verify_retries = 0;
 		std::chrono::steady_clock::time_point m_final_submit_at{};
 		std::chrono::steady_clock::time_point m_next_input_at{};
 

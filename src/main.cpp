@@ -26,11 +26,6 @@ namespace cbr
 {
 	namespace
 	{
-		// ---- global crash capture ----
-		// Debug builds stop in _CrtDbgReport when vector/string range checks fail; the
-		// report hook below intercepts that BEFORE the assertion dialog, writes a
-		// symbolicated call stack to cbr_crash.log, then terminates without a dialog.
-		// SetUnhandledExceptionFilter / std::set_terminate cover non-assert crashes.
 		std::FILE* g_crash_log = nullptr;
 		std::mutex g_crash_mutex;
 
@@ -117,15 +112,11 @@ namespace cbr
 			if (report_type == _CRT_ASSERT)
 			{
 				crash_write_stack(message);
-				std::abort(); // log first, then terminate without an assertion dialog
+				std::abort();
 			}
 			return FALSE;
 		}
 
-		// Debug builds dump activity frames (*_dbg_*.bmp) next to the exe so
-		// offline pixel analysis can inspect a failing moment. A fresh process
-		// should start from a clean slate: remove dumps left by previous runs.
-		// Logs are intentionally kept - only frame dumps are deleted.
 		void cleanup_previous_dumps()
 		{
 			wchar_t exe_path[MAX_PATH] = {};
@@ -161,8 +152,6 @@ namespace cbr
 			std::abort();
 		}
 
-		// Poll fallback channel interval; hotkeys are also registered at thread
-		// level so WM_HOTKEY arrives on this thread's queue without any window.
 		constexpr UINT poll_interval_ms = 100;
 
 		ID3D11Device* create_d3d11_device()
@@ -177,7 +166,6 @@ namespace cbr
 					return device;
 				}
 			}
-			// Fall back to the WARP software rasterizer (mirrors the imgui example).
 			for (const D3D_FEATURE_LEVEL level : levels)
 			{
 				if (SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, &level, 1, D3D11_SDK_VERSION, &device, nullptr, nullptr)))
@@ -188,7 +176,6 @@ namespace cbr
 			return nullptr;
 		}
 
-		// "16.3s" / "2.6s" / "0.4s".
 		std::string format_run_elapsed(DWORD elapsed_ms)
 		{
 			char buffer[32]{};
@@ -196,16 +183,10 @@ namespace cbr
 			return buffer;
 		}
 
-		// HUD state driven by the worker's status text:
-		//   "N/A"     -> identifying, no category yet; timer starts
-		//   "SL"/"SR" -> a module won detection (two-letter category code)
-		//   "idle"    -> session over, keep the finished line
 		void apply_status_to_hud(overlay::window_manager& windows, const std::string& status, DWORD& run_start_tick, bool& timer_running)
 		{
 			if (status == "idle")
 			{
-				// A real session ran (category != "N/A"): lock the finished line.
-				// Detection timeout with nothing found: return to the idle line.
 				if (windows.hud_window().has_category())
 				{
 					windows.hud_window().set_finished();
@@ -225,7 +206,6 @@ namespace cbr
 				windows.hud_window().set_timer_text("0.0s");
 				return;
 			}
-			// "SL"/"SR"/"FS"/"FC"/"CB": category landed; keep the run start (elapsed includes detection).
 			windows.hud_window().set_status(status, "");
 			timer_running = true;
 		}
@@ -243,7 +223,6 @@ namespace cbr
 			SetProcessDPIAware(); // fallback for older builds
 		}
 
-		// Remove frame dumps from previous runs; cbr.log and crash logs stay.
 		cleanup_previous_dumps();
 
 		core::logger logger;
@@ -256,7 +235,6 @@ namespace cbr
 			return 1;
 		}
 
-		// Object creation order: infrastructure before windows.
 		core::screen_capture capture;
 		core::dispatcher dispatcher;
 		dispatcher.set_ui_thread_id(GetCurrentThreadId());
@@ -271,7 +249,6 @@ namespace cbr
 			return 1;
 		}
 
-		// Registration order == detection order: slider -> flashing -> ... (milestone 2+).
 		core::activity_registry registry;
 		core::runtime_control runtime;
 		core::overlay_preferences preferences;
@@ -308,13 +285,11 @@ namespace cbr
 
 		core::session_runner runner(capture, registry, runtime, dispatcher, &logger);
 
-		// Channel one: thread-level RegisterHotKey; WM_HOTKEY lands on this thread's queue.
 		if (!windows.hotkeys().apply())
 		{
 			logger.log("hotkey registration failed");
 		}
 
-		// F5 toggles the session: start the worker, or stop it while running.
 		windows.set_hotkey_callback([&runner] {
 			if (runner.running())
 			{
@@ -334,8 +309,6 @@ namespace cbr
 		DWORD last_poll = GetTickCount();
 		while (!done)
 		{
-			// Drain messages; WM_HOTKEY (hwnd == nullptr) and WM_APP+1 status
-			// payloads arrive on the UI thread queue, not on any window.
 			while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
 			{
 				if (message.message == WM_QUIT)
@@ -345,8 +318,6 @@ namespace cbr
 				}
 				if (message.message == WM_HOTKEY && message.wParam == overlay::g_hotkey_id)
 				{
-					// Channel one: acquire the shared press latch. If the poll channel
-					// already claimed this press this frame, do not re-fire.
 					if (windows.hotkeys().try_acquire_press())
 					{
 						windows.notify_hotkey();
@@ -376,7 +347,6 @@ namespace cbr
 				break;
 			}
 
-			// Channel two: poll fallback while the game steals WM_HOTKEY.
 			const DWORD now = GetTickCount();
 			if (now - last_poll >= poll_interval_ms)
 			{
@@ -387,7 +357,6 @@ namespace cbr
 				}
 			}
 
-			// Update the running timer text every frame while a session is live.
 			if (timer_running)
 			{
 				windows.hud_window().set_timer_text(format_run_elapsed(GetTickCount() - run_start_tick));
@@ -399,7 +368,6 @@ namespace cbr
 			Sleep(1); // vsync already limits the pace; avoid busy-waiting
 		}
 
-		// Destruction order: stop the worker before destroying windows.
 		runner.stop_and_join();
 		windows.destroy_all();
 		device->Release();

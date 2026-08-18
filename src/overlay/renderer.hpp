@@ -15,8 +15,7 @@ namespace cbr::core
 
 namespace cbr::overlay
 {
-	// One renderer per window: owns the D3D11 swap chain, its own imgui context
-	// and both backends. All windows share a single ID3D11Device created by the root.
+	// One renderer per window; all windows share a single ID3D11Device created by the root.
 	class renderer
 	{
 	public:
@@ -25,27 +24,27 @@ namespace cbr::overlay
 		renderer& operator=(const renderer&) = delete;
 		~renderer();
 
-		bool init(HWND hwnd, int width, int height); // create swap chain + imgui backends
-		void begin_frame();                          // NewFrame x3 (current context)
-		void render();                               // ImGui::Render + RenderDrawData + Present
-		void present_clear();                        // clear the swap chain fully transparent + Present
-		void resize_buffers(int width, int height);  // recreate RTV after a window resize
+		bool init(HWND hwnd, int width, int height);
+		void begin_frame();
+		void render();
+		void present_clear();
+		void resize_buffers(int width, int height);
 		void shutdown();
 
-		// Forward a Win32 input message to imgui. Returns true when imgui consumed it.
+		// Forward a Win32 input message to imgui; returns true when imgui consumed it.
 		bool wnd_proc(UINT message, WPARAM wparam, LPARAM lparam);
 
-		ID3D11DeviceContext* context() const; // for setting the render target before Present
+		ID3D11DeviceContext* context() const;
 		ImGuiContext* imgui_context() const;
 		HWND hwnd() const
 		{
 			return m_hwnd;
 		}
-		ImFont* status_font() const // 18px status face; always non-null after init
+		ImFont* status_font() const // always non-null after init
 		{
 			return m_status_font;
 		}
-		ImFont* timer_font() const // 32px timer face; may alias status_font on failure
+		ImFont* timer_font() const // may alias status_font on failure
 		{
 			return m_timer_font;
 		}

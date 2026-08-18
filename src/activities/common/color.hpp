@@ -80,7 +80,6 @@ namespace cbr::common
 		return mn >= 165 && mx - mn <= 65;
 	}
 
-	// Fleeca wall: hue 65..95, sat >= 175, value 45..125, and (g-b) >= 39.
 	inline bool is_wall(std::uint32_t px)
 	{
 		const int r = r_of(px), g = g_of(px), b = b_of(px);
@@ -126,7 +125,6 @@ namespace cbr::common
 		return hue >= 65 && hue <= 95 && (g - b) >= 39;
 	}
 
-	// Fleeca signal head: green is the max channel.
 	inline bool is_signal_head(std::uint32_t px)
 	{
 		const int r = r_of(px), g = g_of(px), b = b_of(px);
@@ -138,7 +136,6 @@ namespace cbr::common
 		return 255 * delta >= 130 * g && 60 * (b - r) >= 9 * delta;
 	}
 
-	// Fleeca result screen: success green or failure red.
 	inline bool is_result(std::uint32_t px)
 	{
 		const int r = r_of(px), g = g_of(px), b = b_of(px);

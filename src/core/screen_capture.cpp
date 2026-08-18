@@ -295,8 +295,7 @@ namespace cbr::core
 		std::memcpy(out.bgra.data(), t_capture_resources.pixels, out.bgra.size() * sizeof(std::uint32_t));
 		if (!region)
 		{
-			// Cache the full-window capture so a detection poll can hand the
-			// same frame to every module (spec 12.4: one StretchBlt per poll).
+			// Cache the full-window capture: one StretchBlt per poll, shared by every module.
 			m_latest_full     = out;
 			m_has_latest_full = true;
 		}

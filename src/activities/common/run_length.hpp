@@ -5,8 +5,6 @@
 
 namespace cbr::common
 {
-	// Returns all contiguous segments [s, e) of values[begin..end) where
-	// every value[i] >= threshold and the segment length >= min_width.
 	inline std::vector<std::pair<int, int>> group_runs(const std::vector<int>& values, int begin, int end, int threshold, int min_width)
 	{
 		std::vector<std::pair<int, int>> runs;

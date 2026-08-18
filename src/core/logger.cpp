@@ -21,7 +21,7 @@ namespace cbr::core
 		}
 		else
 		{
-			wcscat_s(path, L".log"); // exe name without an extension
+			wcscat_s(path, L".log");
 		}
 		m_file  = _wfopen(path, L"w");
 		m_mutex = new std::mutex;
@@ -62,7 +62,6 @@ namespace cbr::core
 			std::fprintf(static_cast<FILE*>(m_file), "%s\n", text.c_str());
 			std::fflush(static_cast<FILE*>(m_file));
 		}
-		// Mirror to the console window so a terminal launch shows the log live.
 		write_timestamp(stdout);
 		std::fprintf(stdout, "%s\n", text.c_str());
 		std::fflush(stdout);
@@ -81,7 +80,7 @@ namespace cbr::core
 			std::fputc('\n', static_cast<FILE*>(m_file));
 			std::fflush(static_cast<FILE*>(m_file));
 		}
-		// Mirror to the console window; the file version already consumed args.
+		// File branch already consumed args; restart va_list for the console write.
 		va_end(args);
 		va_start(args, format);
 		write_timestamp(stdout);

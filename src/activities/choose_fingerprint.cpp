@@ -2,7 +2,7 @@
 
 #include "activities/common/color.hpp"
 #include "activities/common/input_simulator.hpp"
-#include "core/dispatcher.hpp" // status_sink full definition
+#include "core/dispatcher.hpp"
 #include "core/logger.hpp"
 #include "core/overlay_preferences.hpp"
 #include "core/overlay_state_store.hpp"
@@ -27,30 +27,19 @@ namespace cbr::activities
 {
 	namespace
 	{
-		// Binary mask thresholds (spec 9.2): fingerprint foreground in
-		// [25, 180] luma, plus bright pixels (g >= 185) when include_bright.
 		constexpr int threshold_lo            = 25;
 		constexpr int threshold_hi            = 180;
 		constexpr int bright_g                = 185;
-		constexpr int min_region_area         = 1659; // 1080p reference, squared for other heights
+		constexpr int min_region_area         = 1659;
 		constexpr double closing_kernel_ratio = 0.0028;
 		constexpr int downsample_divisor      = 4;
-		// NCC scale ladder (spec 9.3).
-		constexpr double match_scales[] = {1.0, 1.15, 1.3, 1.45};
-		constexpr int sample_stride     = 2; // sample every other pixel; downsampled ridges stay several px wide
-		constexpr int integral_step     = 2; // sliding step on the downsampled target
-		// The game draws each candidate slot inside a bright border frame. With
-		// include_bright the border is binarized into the mask and, being nearly
-		// identical across all 8 slots, dominates the NCC and drowns the actual
-		// ridge texture (observed: all scores cluster 0.3-0.55, top-4 flips every
-		// frame). Inset the slot ROI so the mask captures only the fingerprint.
+		constexpr double match_scales[]       = {1.0, 1.15, 1.3, 1.45};
+		constexpr int sample_stride           = 2;
+		constexpr int integral_step           = 2;
+		// The slot's bright border frame would dominate NCC if binarized; inset
+		// the ROI so the mask captures only the fingerprint.
 		constexpr double slot_inset_fraction = 0.08;
-		// Minimum confidence before a top-4 answer may drive automation: the
-		// best slot must beat the noise floor or the ranking is unreliable
-		// and gets re-read. Frame-to-frame consistency (m_answer_stable)
-		// is the separation signal: a noisy top-4 flips between frames and
-		// never accumulates stability, a settled one repeats and commits.
-		constexpr double min_top1_score = 0.45;
+		constexpr double min_top1_score      = 0.45;
 
 		struct region
 		{
@@ -58,9 +47,7 @@ namespace cbr::activities
 			int pixels = 0;
 		};
 
-		// Gradient magnitude |dx| + |dy| of BT.601 gray. Used by
-		// edge_weighted_gray and the cursor band score; absolute brightness
-		// is unreliable under HDR tone mapping, gradients are not.
+		// |dx| + |dy| of BT.601 gray; absolute brightness is unreliable under HDR tone mapping.
 		int gradient_at(const core::frame& f, int x, int y)
 		{
 			x                             = std::clamp(x, 1, f.width - 2);
@@ -83,9 +70,6 @@ namespace cbr::activities
 			return size;
 		}
 
-		// Bridge horizontal gaps of up to max_gap between bright runs: keeps
-		// title-text strokes connected so the row-run scan below can see
-		// full-width bars.
 		void bridge_horizontal_gaps(std::vector<std::uint8_t>& mask, int width, int height, int max_gap)
 		{
 			for (int y = 0; y < height; ++y)
@@ -107,9 +91,6 @@ namespace cbr::activities
 			}
 		}
 
-		// Row-run scan for wide bright bars: any horizontal bright run >=
-		// min_run becomes a title-bar candidate. This is the primary path;
-		// connected-region extraction is only a fallback.
 		std::vector<region> find_title_bars_by_runs(const core::frame& f, const std::vector<std::uint8_t>& mask, double scale)
 		{
 			const auto s_px = [&](int px) {
@@ -153,7 +134,6 @@ namespace cbr::activities
 				}
 			}
 
-			// Sort by width descending, then dedupe by vertical proximity and overlap.
 			std::sort(candidates.begin(), candidates.end(), [](const region& a, const region& b) {
 				return a.rect.w > b.rect.w;
 			});
@@ -179,7 +159,6 @@ namespace cbr::activities
 			return kept;
 		}
 
-		// 8-connected flood fill over the mask; returns regions >= min_area.
 		std::vector<region> connected_regions(const std::vector<std::uint8_t>& mask, int width, int height, int min_area)
 		{
 			std::vector<region> regions;
@@ -245,8 +224,6 @@ namespace cbr::activities
 			return regions;
 		}
 
-		// 5-point mean smoothing over the projection; returns local-maximum
-		// peak positions (absolute, base-offset applied) with greedy dedupe.
 		std::vector<int> edge_line_peaks(const std::vector<int>& projection, int base, int min_dist)
 		{
 			const int n = static_cast<int>(projection.size());
@@ -280,7 +257,7 @@ namespace cbr::activities
 				return {};
 			}
 			const int threshold = static_cast<int>(std::lround(max_val * 0.45));
-			std::vector<std::pair<int, int>> candidates; // (value, position)
+			std::vector<std::pair<int, int>> candidates;
 			for (int i = 1; i < n - 1; ++i)
 			{
 				if (smooth[i] >= threshold && smooth[i] >= smooth[i - 1] && smooth[i] >= smooth[i + 1])
@@ -312,9 +289,6 @@ namespace cbr::activities
 			return kept;
 		}
 
-		// Legacy selectGridBorderPairs: DFS over peak pairs minimizing
-		// (side-expectedSide)^2 and (gap-expectedGap)^2 costs, honoring
-		// minSide/maxSide and minGap/maxGap windows.
 		std::vector<std::pair<int, int>> select_grid_border_pairs(const std::vector<int>& peaks, int pair_count, int min_side, int max_side, double expected_side, double expected_gap)
 		{
 			std::vector<std::pair<int, int>> best;
@@ -438,8 +412,6 @@ namespace cbr::activities
 		return out;
 	}
 
-	// ---- 9.6 gate / page recognition ----
-
 	bool choose_fingerprint::detect_activity(const core::frame& f, activity_layout& out)
 	{
 		const int fw = f.width;
@@ -450,18 +422,14 @@ namespace cbr::activities
 		}
 		m_scale = analysis_scale(f);
 
-		// 1. bright mask (flashing-style white, aligned with the gate).
 		std::vector<std::uint8_t> bright(static_cast<size_t>(fw) * fh, 0);
 		for (int i = 0; i < fw * fh; ++i)
 		{
 			bright[i] = common::is_white_ui(f.bgra[i]) ? 1 : 0;
 		}
 
-		// 1.5 bridge horizontal gaps up to 18px so title text strokes merge
-		// into full-width bars for the row-run scan below.
 		bridge_horizontal_gaps(bright, fw, fh, scaled_px(18.0));
 
-		// 2. closing (dilate then erode) with an odd kernel, one iteration.
 		std::vector<std::uint8_t> closed = bright;
 		{
 			const int kernel = odd_kernel_size(std::min(fw, fh));
@@ -529,12 +497,8 @@ namespace cbr::activities
 			}
 		}
 
-		// 3. connected regions (8-neighbor, min area).
 		const std::vector<region> regions = connected_regions(closed, fw, fh, scaled_area(min_region_area));
 
-		// 4-5. title bar candidates: row-run scan (primary path) plus
-		// strips from connected regions (fallback), so title text survives
-		// stroke gaps inside the closing kernel.
 		std::vector<region> title_candidates = find_title_bars_by_runs(f, closed, m_scale);
 		for (const region& r : regions)
 		{
@@ -550,9 +514,6 @@ namespace cbr::activities
 			else if (r.rect.w > scaled_px(269) && h > scaled_px(48) && h < scaled_px(140) && r.rect.cy() > fh * 0.04
 			    && r.rect.cy() < fh * 0.86)
 			{
-				// Legacy extractTitleStripFromTallRegion: scan from the top of
-				// the tall region, keep the first active run (gap <= max_gap),
-				// then measure the strip's true pixel bounds.
 				const int row_on       = std::max(4, static_cast<int>(std::lround(w * 0.012)));
 				const int max_gap      = scaled_px(4);
 				const int max_search_h = std::min(h, scaled_px(62));
@@ -622,8 +583,6 @@ namespace cbr::activities
 			}
 		}
 
-		// 6. triple match: target / components / signals (candidates from the
-		// merged bar list so row-run bars can fill all three roles).
 		std::vector<region> target_cands;
 		std::vector<region> component_cands;
 		std::vector<region> signal_cands;
@@ -656,8 +615,6 @@ namespace cbr::activities
 		{
 			for (const region& c : component_cands)
 			{
-				// Legacy iterates one bar list and skips the same bar by
-				// pointer; the three roles must be distinct bars.
 				if (same_rect(c.rect, t.rect))
 				{
 					continue;
@@ -672,7 +629,6 @@ namespace cbr::activities
 				}
 				for (const region& s : signal_cands)
 				{
-					// Signals must be a third distinct bar.
 					if (same_rect(s.rect, t.rect) || same_rect(s.rect, c.rect))
 					{
 						continue;
@@ -718,8 +674,6 @@ namespace cbr::activities
 			return false;
 		}
 
-		// The triple-match target bar is itself the ROI anchor: detect_rois
-		// uses the target as the title-bar reference.
 		out.title_bar  = best_target.rect;
 		out.components = best_components.rect;
 		out.signals    = best_signals.rect;
@@ -727,8 +681,6 @@ namespace cbr::activities
 		out.score      = best_score;
 		return true;
 	}
-
-	// ---- 9.5 target ROI ----
 
 	bool choose_fingerprint::detect_rois(const core::frame& f, const activity_layout& layout, common::rect& target, std::vector<common::rect>& boxes) const
 	{
@@ -751,8 +703,6 @@ namespace cbr::activities
 		return boxes.size() == static_cast<size_t>(option_count);
 	}
 
-	// ---- 9.4 component slot boxes by border projection ----
-
 	bool choose_fingerprint::detect_component_boxes_by_border(const core::frame& f, const common::rect& cb, const common::rect& panel, std::vector<common::rect>& boxes) const
 	{
 		const int search_left   = cb.x + static_cast<int>(std::lround(cb.w * 0.08));
@@ -768,7 +718,6 @@ namespace cbr::activities
 			return false;
 		}
 
-		// Vertical-edge projection (columns): adjacent gray difference summed over rows.
 		const int span_x = right - left;
 		const int span_y = bottom - top;
 		std::vector<int> proj_x(span_x, 0);
@@ -792,7 +741,6 @@ namespace cbr::activities
 			return false;
 		}
 
-		// Column pairs: exactly 2, spacing in [max(45px, 0.16cb.w), max(min_side+1, 0.36cb.w)].
 		const int min_side   = std::max(scaled_px(45), static_cast<int>(std::lround(cb.w * 0.16)));
 		const int max_side   = std::max(min_side + 1, static_cast<int>(std::lround(cb.w * 0.36)));
 		const auto col_pairs = select_grid_border_pairs(v_peaks, 2, min_side, max_side, cb.w * 0.255, cb.w * 0.05);
@@ -801,7 +749,6 @@ namespace cbr::activities
 			return false;
 		}
 
-		// Row pairs: exactly 4, spacing in [0.72avgW, 1.35avgW] where avgW is the mean column width.
 		const double avg_w = ((col_pairs[0].second - col_pairs[0].first) + (col_pairs[1].second - col_pairs[1].first)) / 2.0;
 		const auto row_pairs = select_grid_border_pairs(h_peaks, 4, static_cast<int>(std::lround(avg_w * 0.72)), static_cast<int>(std::lround(avg_w * 1.35)), avg_w, avg_w * 0.20);
 		if (row_pairs.size() != 4)
@@ -809,7 +756,6 @@ namespace cbr::activities
 			return false;
 		}
 
-		// 8 boxes, row-major; left column gets 1-based odd indices.
 		boxes.clear();
 		boxes.reserve(option_count);
 		for (int row = 0; row < 4; ++row)
@@ -828,14 +774,7 @@ namespace cbr::activities
 		return true;
 	}
 
-	// ---- success panel (9.6) ----
-
-	// Anchors the expected SIGNAL MATCH popup area on the detected panel,
-	// because the popup spans both panes. The success panel is a solid
-	// WHITE banner; the game's error feedback is a solid RED banner drawn
-	// at the same spot. Counting only white pixels mistook the error
-	// banner's white text for success (w=4..17% vs real 50%+), so the red
-	// channel is measured too and a red-dominant probe is rejected.
+	// The success panel is a white banner; the error banner at the same spot is red, so a red-dominant probe is rejected.
 	bool choose_fingerprint::is_success_panel_visible(const core::frame& f, const common::rect& panel, int* white_pct_out, int* red_pct_out) const
 	{
 		const int fw = f.width;
@@ -884,20 +823,12 @@ namespace cbr::activities
 		{
 			*red_pct_out = total > 0 ? red * 100 / total : 0;
 		}
-		// Red-dominant probe = the game's error banner (white text on red),
-		// which must never count as success.
 		if (total > 0 && red * 100 >= total * 20)
 		{
 			return false;
 		}
-		// Solid white success banner: requires a strong white majority and
-		// no significant red; keeps the blink/transition dim frames out
-		// (they stay below 25% white, so the confirmation counter freezes
-		// instead of resetting mid-success).
 		return total > 0 && white * 100 >= total * 25 && white * 100 > red * 100 * 4;
 	}
-
-	// ---- fingerprint binarization / downsampling / trimming ----
 
 	choose_fingerprint::binary_mask choose_fingerprint::binarize_roi(const core::frame& f, const common::rect& roi, bool include_bright) const
 	{
@@ -921,24 +852,13 @@ namespace cbr::activities
 			{
 				const std::uint32_t px = row[x];
 				const int gray         = common::gray_of(px);
-				// The game's cursor highlight is a saturated yellow frame.
-				// With include_bright it lands in the mask (g >= bright_g)
-				// and, sitting on top of a slot, drags that slot's NCC score
-				// up or down by ~0.05 every time the cursor moves over it -
-				// enough to flip the top-4 and shuttle a stable answer in and
-				// out of the confidence gate (observed in the third round).
-				// Fingerprint ridges are neutral gray/white (b ~= g ~= r), so
-				// a yellow-dominant pixel (g high, b much lower) can never be
-				// fingerprint content; exclude it unconditionally.
+				// A saturated yellow pixel is the cursor highlight, never fingerprint
+				// content (ridges are neutral gray/white); exclude it unconditionally.
 				const std::uint8_t r = common::r_of(px);
 				const std::uint8_t g = common::g_of(px);
 				const std::uint8_t b = common::b_of(px);
-				// UI overlays are saturated primaries that must never enter a
-				// fingerprint mask: yellow = the cursor highlight frame,
-				// red = the game's error banner (its fade-out frame leaves a
-				// red tint over the target region that inflates every NCC
-				// score for exactly one frame - observed: 0.61 on the banner
-				// fade, 0.40-0.50 on every settled frame after it).
+				// Saturated red is the game's error banner; such pixels must never
+				// enter the fingerprint mask.
 				const bool yellow = r >= bright_g && g >= bright_g && b < bright_g - 35;
 				const bool red    = r >= bright_g && g < bright_g - 35 && b < bright_g - 35;
 				const bool on = !yellow && !red && ((gray >= threshold_lo && gray <= threshold_hi) || (include_bright && g >= bright_g));
@@ -1010,8 +930,6 @@ namespace cbr::activities
 		mask = std::move(trimmed);
 	}
 
-	// ---- 9.3 NCC matching ----
-
 	double choose_fingerprint::match_score(const binary_mask& target, const binary_mask& component, double scale, int* match_x, int* match_y, int* match_w, int* match_h, double* overlap_out) const
 	{
 		if (target.w <= 0 || target.h <= 0 || component.w <= 0 || component.h <= 0)
@@ -1025,9 +943,8 @@ namespace cbr::activities
 			return -1.0; // the component must be strictly smaller than the target
 		}
 
-		// Resize the component mask to the scaled window (nearest neighbor);
-		// the sw*sh window is what we slide over the target, so the mask must
-		// have exactly that many samples.
+		// The sliding window is sw*sh; the component mask must have exactly
+		// that many samples.
 		binary_mask scaled;
 		if (sw == component.w && sh == component.h)
 		{
@@ -1050,9 +967,8 @@ namespace cbr::activities
 			}
 		}
 
-		// Component-side statistics over a strided sample of the scaled
-		// window; stride keeps the workload ~4x lower while the downsampled
-		// ridges remain several pixels wide (structure survives).
+		// Strided sampling keeps the workload ~4x lower; the downsampled ridges
+		// stay several px wide, so the structure survives.
 		int n             = 0;
 		long long csum    = 0;
 		long long csum_sq = 0;
@@ -1077,8 +993,8 @@ namespace cbr::activities
 			return -1.0;
 		}
 
-		// Slide the window; both the target window and the component are
-		// sampled with the same stride so the statistics stay consistent.
+		// Target and component are sampled with the same stride so the statistics
+		// stay consistent.
 		double best = -1.0;
 		int best_x0 = 0;
 		int best_y0 = 0;
@@ -1137,14 +1053,9 @@ namespace cbr::activities
 		}
 		if (overlap_out)
 		{
-			// Ridge-overlap rate at the best window: the NCC score is
-			// dominated by the both-zero background agreement (the target is
-			// only ~19% foreground), so true vs distractor slots collapse
-			// into a narrow band (0.42-0.58 vs 0.25-0.46). The overlap rate
-			// - (ridges of the component that land on target ridges) minus
-			// (ridges that land on target valleys) - concentrates on the
-			// discriminating pixels and separates the groups by 2-3x
-			// (measured 0.44-0.59 true vs 0.006-0.24 distractor).
+			// NCC is dominated by the both-zero background agreement; the ridge-overlap
+			// rate concentrates on discriminating pixels and separates true from
+			// distractor slots better.
 			*overlap_out = -1.0;
 			if (best >= 0.0)
 			{
@@ -1190,11 +1101,9 @@ namespace cbr::activities
 			m_cache_valid = false;
 			return false;
 		}
-		// The target region must actually look like a fingerprint. A page
-		// that is animating away or covered by UI yields a near-empty mask
-		// (dark overlay) or a near-solid one (white panel), and NCC would
-		// happily "match" that garbage against every candidate. Reject both
-		// extremes so a vanished fingerprint can never seed the answer.
+		// A near-empty or near-solid mask means the page is animating away or
+		// covered by UI; reject both extremes so a vanished fingerprint can
+		// never seed the answer.
 		int foreground = 0;
 		int max_x = -1, max_y = -1;
 		for (int y = 0; y < raw_mask.h; ++y)
@@ -1219,16 +1128,13 @@ namespace cbr::activities
 		const double fill =
 		    static_cast<double>(foreground) / static_cast<double>(std::max(1, static_cast<int>(raw_mask.data.size())));
 		const auto score_log_ok = [&]() {
-			// The rejection paths below re-run every frame while the page is
-			// unusable; allow the log line at most once per second so the
-			// session log does not drown in repeated one-liners.
+			// Rejection paths re-run every frame; log at most once per second.
 			if (!m_log)
 			{
 				return false;
 			}
 			const auto now = std::chrono::steady_clock::now();
-			if (m_last_score_log_at.time_since_epoch().count() != 0 &&
-			    now - m_last_score_log_at < std::chrono::seconds(1))
+			if (m_last_score_log_at.time_since_epoch().count() != 0 && now - m_last_score_log_at < std::chrono::seconds(1))
 			{
 				return false;
 			}
@@ -1252,31 +1158,24 @@ namespace cbr::activities
 			return false;
 		}
 		const binary_mask tmask = downsample_mask(raw_mask);
-		// Downsample mapping from tmask coordinates back to frame pixels.
-		const double rx = static_cast<double>(raw_mask.w) / tmask.w;
-		const double ry = static_cast<double>(raw_mask.h) / tmask.h;
+		const double rx         = static_cast<double>(raw_mask.w) / tmask.w;
+		const double ry         = static_cast<double>(raw_mask.h) / tmask.h;
 		std::array<double, option_count> scores{};
-		std::array<double, option_count> overlaps{}; // ridge-overlap rate of each slot's best window (P0 metric; used to re-rank low-confidence reads which NCC cannot separate)
+		std::array<double, option_count> overlaps{}; // re-ranks low-confidence reads which NCC cannot separate
 		for (int i = 0; i < option_count && i < static_cast<int>(boxes.size()); ++i)
 		{
-			// Spec 9.3 component side: binarize -> trim -> downsample -> trim,
-			// so base_w/base_h measure the trimmed, downsampled mask. The slot
-			// ROI is inset by slot_inset_fraction instead of padded: the game's
-			// bright border frame would otherwise enter the mask (via
-			// include_bright) and, being identical across all 8 slots, dominate
-			// the NCC at the expense of the ridge texture itself.
 			const common::rect croi = inset_rect(boxes[i], slot_inset_fraction);
-			binary_mask cmask      = binarize_roi(f, croi, true);
+			binary_mask cmask       = binarize_roi(f, croi, true);
 			trim_mask(cmask);
 			cmask = downsample_mask(cmask);
 			trim_mask(cmask);
-			double best = -1.0;
+			double best         = -1.0;
 			double best_overlap = -1.0;
 			int best_x = 0, best_y = 0, best_w = 0, best_h = 0;
 			for (const double s : match_scales)
 			{
 				int mx = 0, my = 0, mw = 0, mh = 0;
-				double ov = -1.0;
+				double ov       = -1.0;
 				const double sc = match_score(tmask, cmask, s, &mx, &my, &mw, &mh, &ov);
 				if (sc > best)
 				{
@@ -1290,9 +1189,6 @@ namespace cbr::activities
 			}
 			scores[i]   = best;
 			overlaps[i] = best_overlap;
-			// Best-match window of this slot inside the target fingerprint,
-			// in frame coordinates: a slot's fragment covers only that patch
-			// of the full fingerprint, never the whole region.
 			if (best_w > 0 && best_h > 0)
 			{
 				const int raw_x = std::min(raw_mask.w - 1, static_cast<int>(std::lround(best_x * rx)));
@@ -1309,9 +1205,6 @@ namespace cbr::activities
 		}));
 		if (valid_scores < 4)
 		{
-			// Fingerprint features are insufficient this frame; keep
-			// the answer cache invalid and mark no slot as correct so the
-			// automation does not act on unreliable scores.
 			m_cache_valid = false;
 			m_match_boxes = {};
 			if (score_log_ok())
@@ -1324,25 +1217,13 @@ namespace cbr::activities
 		std::sort(order.begin(), order.end(), [&](int a, int b) {
 			return scores[a] > scores[b];
 		});
-		// Confidence gate: the ranking only becomes actionable when the best
-		// score clears the noise floor. A small gap45 (4th vs 5th slot) is
-		// NOT a reason to reject: two slots can be genuinely tied (observed:
-		// 4=49 7=48 6=42 5=41 8=41, gap45=0.001, 137 identical frames), and
-		// waiting never separates a real tie - it only deadlocks the round.
-		// Frame-to-frame consistency (m_answer_stable upstream) is the much
-		// stronger signal: a noisy ranking flips between frames and never
-		// accumulates stability, while a settled answer repeats and is
-		// committed after answer_stable_frames. Wrong answers are caught by
-		// the game's error banner and the bounded retry budget.
+		// A small 4th-vs-5th gap is not a rejection reason: genuinely tied
+		// slots deadlock the round if we wait for separation.
 		if (scores[order[0]] < min_top1_score)
 		{
-			// Low-confidence read. A single weak frame is neutral (upstream
-			// keeps m_answer_stable), but a ranking that repeats identically
-			// on a still page is the round's true score - waiting would
-			// deadlock forever (observed: 110s of identical top1=0.44 after
-			// an error banner). Degrade after N identical frames: commit the
-			// ranking anyway and let the game's error banner arbitrate
-			// (bounded by the retry budget and failed-set exclusion).
+			// A ranking that repeats identically on a still page is the round's true
+			// score; commit after low_conf_submit_frames and let the game's
+			// error banner arbitrate.
 			const std::array<int, 4> rank{order[0], order[1], order[2], order[3]};
 			const bool same_rank = m_low_conf_frames > 0 && rank[0] == m_low_conf_rank[0] && rank[1] == m_low_conf_rank[1] && rank[2] == m_low_conf_rank[2] && rank[3] == m_low_conf_rank[3];
 			if (same_rank)
@@ -1368,22 +1249,24 @@ namespace cbr::activities
 					std::string bs;
 					for (const common::rect& b : boxes)
 					{
-						bs += "(" + std::to_string(b.x) + "," + std::to_string(b.y) + "," + std::to_string(b.w) + "," + std::to_string(b.h) + ") ";
+						bs += "(" + std::to_string(b.x) + "," + std::to_string(b.y) + "," + std::to_string(b.w) + ","
+						    + std::to_string(b.h) + ") ";
 					}
 					const double gap45 = scores[order[3]] - scores[order[4]];
-					m_log->logf("choose: scored: low confidence top1=%.2f gap45=%.3f target=(%d,%d,%d,%d) boxes=%s scores=%s", scores[order[0]], gap45, target.x, target.y, target.w, target.h, bs.c_str(), all.c_str());
+					m_log->logf("choose: scored: low confidence top1=%.2f gap45=%.3f target=(%d,%d,%d,%d) boxes=%s scores=%s",
+					    scores[order[0]],
+					    gap45,
+					    target.x,
+					    target.y,
+					    target.w,
+					    target.h,
+					    bs.c_str(),
+					    all.c_str());
 				}
 				return false;
 			}
-			// Degrade: the still page's score is what it is; commit and let
-			// the game judge. Log once so the retry path is visible.
-			//
-			// The NCC top-4 on a hard round is a coin flip between two
-			// near-tied groups (measured: (7,8,3,1) vs (7,3,8,6) alternate
-			// frame-to-frame); the ridge-overlap rate separates them 2-3x
-			// better. Re-rank by overlap when available so the degraded
-			// commit starts from the most discriminative read, then fall
-			// through to the failed-set exclusion.
+			// Re-rank by ridge-overlap when available: it separates near-tied NCC
+			// groups better than the NCC score itself.
 			{
 				int usable = 0;
 				for (double ov : overlaps)
@@ -1418,21 +1301,15 @@ namespace cbr::activities
 		{
 			m_low_conf_frames = 0;
 		}
-		// Exclude top-4 sets the game already rejected this round: the gap45
-		// gate is gone, so the anchor is the first three slots (highest NCC)
-		// and the 4th slot is picked from the next-best candidates, skipping
-		// any combination that failed. Only one set is rejected per banner,
-		// so this terminates within the retry budget instead of resubmitting
-		// the same wrong answer until the session ends.
 		int chosen4 = -1;
 		for (int slot = 3; slot < option_count && chosen4 < 0; ++slot)
 		{
 			std::array<bool, option_count> cand{};
-			cand[order[0]] = true;
-			cand[order[1]] = true;
-			cand[order[2]] = true;
+			cand[order[0]]    = true;
+			cand[order[1]]    = true;
+			cand[order[2]]    = true;
 			cand[order[slot]] = true;
-			bool failed = false;
+			bool failed       = false;
 			for (int f = 0; f < m_failed_set_count; ++f)
 			{
 				if (cand == m_failed_sets[f])
@@ -1448,9 +1325,6 @@ namespace cbr::activities
 		}
 		if (chosen4 < 0)
 		{
-			// Every candidate set was rejected by the game; nothing left to
-			// try without flipping the strong anchors, so wait for a fresh
-			// read instead of resubmitting a known-wrong set.
 			m_cache_valid = false;
 			m_match_boxes = {};
 			if (score_log_ok())
@@ -1460,15 +1334,15 @@ namespace cbr::activities
 			return false;
 		}
 		m_correct.fill(false);
-		m_correct[order[0]] = true;
-		m_correct[order[1]] = true;
-		m_correct[order[2]] = true;
+		m_correct[order[0]]       = true;
+		m_correct[order[1]]       = true;
+		m_correct[order[2]]       = true;
 		m_correct[order[chosen4]] = true;
-		m_target_hash   = fingerprint_hash(f, target);
-		m_cached_target = target;
-		m_cache_frame_w = f.width;
-		m_cache_frame_h = f.height;
-		m_cache_valid   = true;
+		m_target_hash             = fingerprint_hash(f, target);
+		m_cached_target           = target;
+		m_cache_frame_w           = f.width;
+		m_cache_frame_h           = f.height;
+		m_cache_valid             = true;
 		if (m_log)
 		{
 			m_log->logf("choose: scored: top4=(%d,%d,%d,%d) s=(%.2f,%.2f,%.2f,%.2f)", order[0] + 1, order[1] + 1, order[2] + 1, order[chosen4] + 1, scores[order[0]], scores[order[1]], scores[order[2]], scores[order[chosen4]]);
@@ -1478,10 +1352,8 @@ namespace cbr::activities
 
 	std::uint64_t choose_fingerprint::fingerprint_hash(const core::frame& f, const common::rect& roi) const
 	{
-		// 8x8 difference hash: each cell sums gradient energy over a 4x4
-		// sample grid, then one bit per adjacent pair records which side is
-		// brighter. Pairwise ordering is stable under monotonic gamma and
-		// exposure changes, so the hash survives minor lighting shifts.
+		// 8x8 difference hash: pairwise ordering is stable under monotonic
+		// gamma/exposure changes, so the hash survives minor lighting shifts.
 		std::uint64_t hash = 0;
 		for (int row = 0; row < 8; ++row)
 		{
@@ -1522,16 +1394,11 @@ namespace cbr::activities
 		return count;
 	}
 
-	// ---- per-slot selected state (9.6 mark_states) ----
-
 	void choose_fingerprint::mark_states(const core::frame& f)
 	{
-		// While queued keys are still playing, the game state lags behind the
-		// planned selected model (SendInput has not been applied yet). Freeze
-		// the selected model during playback so a replan after the queue never
-		// re-flips slots that were already flipped. Once playback ends, live
-		// detection takes over again, which turns the replan into a
-		// verify-before-submit check.
+		// While queued keys are still playing the game state lags behind the
+		// planned model; freeze the selected model during playback so a replan
+		// never re-flips slots that were already flipped.
 		const bool input_in_flight = m_queue_pos < static_cast<int>(m_key_queue.size()) || m_tab_queued;
 		struct ranked_state
 		{
@@ -1551,7 +1418,6 @@ namespace cbr::activities
 		{
 			const common::rect& box = m_boxes[i];
 
-			// Selected score: edge-weighted gray inside the inner 8% region.
 			const int inset           = std::max(1, static_cast<int>(std::lround(std::min(box.w, box.h) * 0.08)));
 			const int sx0             = std::max(0, box.x + inset);
 			const int sy0             = std::max(0, box.y + inset);
@@ -1575,7 +1441,6 @@ namespace cbr::activities
 				m_selected[i] = false;
 			}
 
-			// Cursor score: gradient over the four edge bands of the 12% padded rect.
 			const common::rect cursor_rect = pad_rect(box, 0.12);
 			const int len = std::max(scaled_px(10), static_cast<int>(std::lround(std::min(cursor_rect.w, cursor_rect.h) * 0.22)));
 			const int band = std::max(scaled_px(3), static_cast<int>(std::lround(std::min(cursor_rect.w, cursor_rect.h) * 0.045)));
@@ -1624,10 +1489,8 @@ namespace cbr::activities
 			}
 		}
 
-		// Selected ridges are brighter than unselected ones, but their absolute
-		// value depends on HDR tone mapping. Split the eight relative scores
-		// only when two compact groups are clearly separated; otherwise the
-		// round is treated as its normal all-unselected initial state.
+		// Absolute selected-ridge brightness depends on HDR tone mapping; split
+		// the relative scores only when two compact groups are clearly separated.
 		std::sort(selected_scores.begin(), selected_scores.end(), [](const ranked_state& a, const ranked_state& b) {
 			return a.score < b.score;
 		});
@@ -1674,11 +1537,8 @@ namespace cbr::activities
 			}
 		}
 
-		// Cursor: single slot whose edge score clearly dominates the
-		// second-best and the median of all eight scores. The absolute floor
-		// rejects pages that no longer carry a cursor frame (the finished
-		// task screen scores ~15k while a live slot scores ~150k; the
-		// relative separation alone would accept the noise).
+		// The absolute floor rejects pages that no longer carry a cursor frame;
+		// relative separation alone would accept the noise.
 		std::sort(cursor_scores.begin(), cursor_scores.end());
 		const int median_cursor = cursor_scores.empty() ? 0 : cursor_scores[cursor_scores.size() / 2];
 		const bool cursor_separated = best_cursor >= 0 && best_score >= scaled_px(70000) && static_cast<std::int64_t>(best_score) * 100 >= static_cast<std::int64_t>(std::max(0, second_score)) * 108 && static_cast<std::int64_t>(best_score) * 100 >= static_cast<std::int64_t>(median_cursor) * 115;
@@ -1688,8 +1548,7 @@ namespace cbr::activities
 		{
 			m_cursor_index = best_cursor + 1;
 			m_cursor_seen  = true;
-			// The cursor keeps scoring while keys are playing; count only
-			// consecutive frames on the same slot so a one-frame misdetect
+			// Count consecutive frames on the same slot so a one-frame misdetect
 			// can never seed a plan from a wrong slot.
 			if (m_cursor_index == m_cursor_last_index)
 			{
@@ -1705,10 +1564,8 @@ namespace cbr::activities
 		{
 			m_cursor_stable_frames = 0;
 		}
-		// The selected model only settles once the page stopped animating; a
-		// plan built during the round-transition animation would flip slots
-		// from a half-rendered model. Track consecutive identical models and
-		// gate planning on it (in-flight playback keeps the frozen model).
+		// Gate planning on consecutive identical selected models; a plan built
+		// mid-animation would flip slots from a half-rendered model.
 		if (!input_in_flight)
 		{
 			if (m_selected == m_prev_selected)
@@ -1723,10 +1580,8 @@ namespace cbr::activities
 		}
 		if (m_cursor_seen && m_log)
 		{
-			// Throttle the per-frame cursor spam: log on a slot change or on
-			// power-of-two stability milestones (1, 2, 4, ... 64) only, so a
-			// long idle spell produces a handful of lines instead of
-			// thousands.
+			// Log on slot change or power-of-two stability milestones only, to
+			// avoid per-frame cursor spam.
 			const bool st_milestone = (m_cursor_stable_frames & (m_cursor_stable_frames - 1)) == 0;
 			if (m_cursor_index != m_logged_cursor_index || (st_milestone && m_cursor_stable_frames != m_logged_cursor_st))
 			{
@@ -1737,8 +1592,6 @@ namespace cbr::activities
 		}
 	}
 
-	// ---- per-frame analysis ----
-
 	void choose_fingerprint::analyze_frame(const core::frame& f)
 	{
 		m_success_visible   = false;
@@ -1747,29 +1600,23 @@ namespace cbr::activities
 		int fresh_white_pct = 0;
 		if (m_error_hold)
 		{
-			// A game error banner is up: hold ALL automation until it clears
-			// and the page settles. Submitting into the banner is the exact
-			// loop the retry logic must break; never plan while it is shown.
+			// Hold all automation while the error banner is up; submitting into it
+			// would loop the retry logic.
 			const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - m_error_hold_start)
 			                         .count();
 			if (elapsed < error_hold_wait_ms)
 			{
 				return;
 			}
-			// Banner window over: force a fresh answer read on the settled
-			// page instead of trusting a hash captured through the banner.
-			// The game reset the selection after the failed submit; drop the
-			// stale selected/cursor model so the next plan is built from a
-			// freshly detected state (observed: after an error the old
-			// "already selected" model caused keys=T only - resubmitting the
-			// exact answer the game just rejected).
+			// The game reset the selection after the failed submit; drop the stale
+			// selected/cursor model so the next plan is built from a fresh state.
 			m_error_hold = false;
 			clear_answer_cache();
-			m_planned_hash          = 0;
-			m_answer_stable         = 0;
-			m_settle_hash           = 0;
-			m_settle_frames         = 0;
-			m_low_conf_frames       = 0;
+			m_planned_hash    = 0;
+			m_answer_stable   = 0;
+			m_settle_hash     = 0;
+			m_settle_frames   = 0;
+			m_low_conf_frames = 0;
 			m_selected.fill(false);
 			m_prev_selected.fill(false);
 			m_selected_stable_frames = 0;
@@ -1779,15 +1626,13 @@ namespace cbr::activities
 		}
 		if (!m_visible || m_layout_gate_counter >= layout_check_interval_frames)
 		{
-			// Full-frame layout gate: runs on every frame until the layout is
-			// first seen, then throttled to one check per interval so locked
-			// pages keep a high analysis rate (the closed full-frame region
-			// scan is the expensive part).
+			// Throttle the expensive full-frame scan to one check per interval
+			// once the layout is locked.
 			activity_layout layout;
 			if (!detect_activity(f, layout))
 			{
 				clear_answer_cache();
-				cancel_input_queue(); // page gone: abort any in-flight keys
+				cancel_input_queue();
 				m_visible = false;
 				return;
 			}
@@ -1801,10 +1646,8 @@ namespace cbr::activities
 		}
 		if (is_success_panel_visible(f, m_layout.panel, &first_white_pct, &first_red_pct))
 		{
-			// A suspected success panel must survive a fresh full-frame gate:
-			// the cached layout may belong to the previous page, and a page
-			// transition can briefly make the old panel sample white. Re-run
-			// the gate; only a success measured on the current layout counts.
+			// A suspected success must survive a fresh full-frame gate; a page
+			// transition can briefly make the old panel sample white.
 			activity_layout fresh;
 			if (!detect_activity(f, fresh))
 			{
@@ -1818,15 +1661,12 @@ namespace cbr::activities
 			m_layout_gate_counter = 0;
 			if (!is_success_panel_visible(f, m_layout.panel, &fresh_white_pct))
 			{
-				// Not really a success: the page settled after a transition.
-				// Fall through and analyze the new round normally.
 				m_success_frames = 0;
 			}
 			else
 			{
-				// The panel must hold for a couple of frames before acting:
-				// a single-frame white flash (animation, transition) must
-				// never be mistaken for a finished round.
+				// Hold for a couple of frames so a single-frame white flash is
+				// never mistaken for a finished round.
 				++m_success_frames;
 				if (m_success_frames < success_confirm_frames)
 				{
@@ -1837,37 +1677,30 @@ namespace cbr::activities
 					m_log->logf("choose: success panel (w=%d%% r=%d%% -> %d%%)", first_white_pct, first_red_pct, fresh_white_pct);
 				}
 				clear_answer_cache();
-				cancel_input_queue(); // the round is done; nothing may still be held
-				m_submitted       = false;
-				m_submit_retries  = 0;
-				m_error_epochs    = 0; // round complete: fresh error budget for the next page
-				m_failed_set_count = 0; // new round: rejected sets no longer apply
-				m_submit_epoch_active = false; // round resolved by the game
-				m_success_visible = true;
+				cancel_input_queue();
+				m_submitted           = false;
+				m_submit_retries      = 0;
+				m_error_epochs        = 0;
+				m_failed_set_count    = 0;
+				m_submit_epoch_active = false;
+				m_success_visible     = true;
 #ifndef NDEBUG
-				m_dump_event = 4; // success panel
+				m_dump_event = 4;
 #endif
 				return;
 			}
 		}
 		else if (first_red_pct >= success_error_red_pct)
 		{
-			// The game's red error banner: the round did NOT complete. Abort
-			// any in-flight input immediately (a held Tab must not keep
-			// submitting into the banner), then hold automation until the
-			// banner clears and the page settles. Bounded retries per page:
-			// running out means the answer never matches - end the session
-			// instead of resubmitting into the banner forever.
+			// The red banner means the round failed. Abort in-flight input so a held
+			// Tab cannot keep submitting into it, hold until it clears, and end
+			// the session if the retry budget runs out.
 			cancel_input_queue();
 			m_submitted      = false;
 			m_success_frames = 0;
 			if (!m_error_hold)
 			{
-				// Record the rejected answer so answer_scores never proposes
-				// the same set again (observed: after an error the mod
-				// resubmitted the identical top-4 via keys=T until the retry
-				// budget ran out; excluding failed sets forces a real
-				// alternative on each retry).
+				// Record the rejected answer so answer_scores never proposes the same set again.
 				bool dup = false;
 				for (int f = 0; f < m_failed_set_count; ++f)
 				{
@@ -1881,8 +1714,8 @@ namespace cbr::activities
 				{
 					m_failed_sets[m_failed_set_count++] = m_planned_answer;
 				}
-				m_error_hold       = true;
-				m_error_hold_start = std::chrono::steady_clock::now();
+				m_error_hold          = true;
+				m_error_hold_start    = std::chrono::steady_clock::now();
 				m_submit_epoch_active = false; // the game resolved the submit (with an error)
 				if (++m_error_epochs > error_retry_max)
 				{
@@ -1905,15 +1738,13 @@ namespace cbr::activities
 		if (!detect_rois(f, m_layout, target, boxes))
 		{
 			clear_answer_cache();
-			// Cannot find the slots: force a full-frame gate next frame so a
-			// vanished page is confirmed quickly instead of waiting for the
-			// throttled interval.
+			// Force a full-frame gate next frame so a vanished page is confirmed
+			// quickly instead of after the throttled interval.
 			m_layout_gate_counter = layout_check_interval_frames;
 			return;
 		}
-		// The cursor highlight can shift the slot border projection by a
-		// pixel or two; tolerate that so a moving cursor never cancels the
-		// input queue mid-round. A real page change moves the geometry more.
+		// Tolerate 1-2px cursor-highlight jitter so a moving cursor never cancels
+		// the input queue mid-round; a real page change moves the geometry more.
 		const auto rect_close = [](const common::rect& a, const common::rect& b) {
 			return std::abs(a.x - b.x) <= 2 && std::abs(a.y - b.y) <= 2 && std::abs(a.w - b.w) <= 4 && std::abs(a.h - b.h) <= 4;
 		};
@@ -1921,29 +1752,23 @@ namespace cbr::activities
 		    !rect_close(target, m_target) || !std::equal(m_boxes.begin(), m_boxes.end(), boxes.begin(), boxes.end(), rect_close);
 		if (geometry_changed)
 		{
-			// Geometry changed (new round/page): abort any in-flight keys and
-			// replan; a queued Tab must never play onto the new page.
+			// A queued Tab must never play onto the new page.
 			cancel_input_queue();
-			m_submitted      = false;
-			m_answer_stable  = 0;
-			m_settle_hash    = 0;
-			m_settle_frames  = 0;
-			m_low_conf_frames = 0;
-			m_submit_retries = 0;
-			m_error_epochs   = 0; // new page: fresh error-banner budget
-			m_failed_set_count = 0; // new page: rejected sets no longer apply
-			m_submit_epoch_active = false; // new page: old submit epoch is dead
+			m_submitted           = false;
+			m_answer_stable       = 0;
+			m_settle_hash         = 0;
+			m_settle_frames       = 0;
+			m_low_conf_frames     = 0;
+			m_submit_retries      = 0;
+			m_error_epochs        = 0;
+			m_failed_set_count    = 0;
+			m_submit_epoch_active = false;
 		}
 		m_target                 = target;
 		m_boxes                  = boxes;
 		const std::uint64_t hash = fingerprint_hash(f, target);
-		// Still-frame gate: during page-entry / error-banner animations the
-		// captured frame flips between states, so the hash changes every
-		// frame and any scoring read yields an alternating top-4 that never
-		// accumulates answer stability (observed: 30+s of (4,8,2,6)/(8,4,3,2)
-		// alternation after a game error). Require consecutive identical
-		// hashes before ANY read (cache or recompute) is trusted; animation
-		// frames are simply skipped until the page goes still.
+		// During page-entry/error-banner animations the frame flips states each
+		// frame; require consecutive identical hashes before any read is trusted.
 		if (hash == m_settle_hash && m_settle_frames > 0)
 		{
 			m_settle_frames = std::min(m_settle_frames + 1, settle_required_frames);
@@ -1959,41 +1784,24 @@ namespace cbr::activities
 			log_plan_gate("page settling");
 			return;
 		}
-		// Difference hashes tolerate minor lighting/cursor movement: a small
-		// hamming distance still means the same fingerprint, so the answer
-		// cache survives frames instead of recomputing NCC every frame. The
-		// target rect is matched with the same sub-pixel tolerance as the
-		// layout check; a 1px UI jitter must not invalidate the cache, which
-		// would make the top-4 answer reshuffle on every frame.
+		// A small hamming distance still means the same fingerprint, so the cache
+		// survives lighting/cursor jitter instead of recomputing NCC every frame.
 		const bool cache_hit = m_cache_valid && hash_distance(hash, m_target_hash) <= 6 && rect_close(m_cached_target, target) && m_cache_frame_w == f.width && m_cache_frame_h == f.height;
 		if (!cache_hit)
 		{
 			const std::array<bool, option_count> prev_answer = m_correct;
 			if (!answer_scores(f, target, boxes))
 			{
-				// Unreliable scores: abort any in-flight plan and wait for
-				// a stable read before acting again.
-				//
-				// Do NOT reset m_answer_stable here. A rejected frame means
-				// "this frame's read is unreliable", not "the answer changed";
-				// answer_scores leaves m_correct untouched on rejection, and
-				// geometry/page changes already reset the counter above. The
-				// third-round deathlock was exactly this: the game's cursor
-				// highlight swung one slot's score across the confidence gate
-				// every other frame (pass 0.49 / reject 0.43 alternating), so
-				// the counter kept snapping back to 0 and the session never
-				// committed the stable top-4 that passed frames repeatedly
-				// agreed on. Treat a rejected frame as neutral: the counter
-				// only restarts when the answer itself changes (below).
+				// A rejected frame means "this read is unreliable", not "the answer
+				// changed"; do not reset m_answer_stable here. The counter only
+				// restarts when the answer itself changes (below).
 				cancel_input_queue();
 				return;
 			}
 			if (prev_answer != m_correct)
 			{
-				// The answer moved (round transition or a still-settling
-				// screen): the queue in flight was planned against the old
-				// answer, so drop it and let the answer settle for a few
-				// frames before planning again.
+				// The queue in flight was planned against the old answer; drop it and
+				// let the answer settle before planning again.
 				cancel_input_queue();
 				m_answer_stable = 0;
 			}
@@ -2009,8 +1817,6 @@ namespace cbr::activities
 		mark_states(f);
 		plan_and_run_automation();
 	}
-
-	// ---- 9.6 automation ----
 
 	void choose_fingerprint::log_plan_gate(const char* reason)
 	{
@@ -2033,16 +1839,15 @@ namespace cbr::activities
 		{
 			return;
 		}
-		// Never act on an answer that is still settling: a flipped unstable
-		// top-4 would flip the wrong slots. Plan only once the answer has
-		// repeated for answer_stable_frames consecutive frames.
+		// Act only once the top-4 has repeated for answer_stable_frames frames;
+		// an unstable ranking would flip the wrong slots.
 		if (m_answer_stable < answer_stable_frames)
 		{
 			log_plan_gate("answer settling");
 			return;
 		}
-		// A queue is still playing: keep analyzing while it runs so a success
-		// panel that appears mid-submit is never missed (async key queue).
+		// Keep analyzing while the queue plays so a success panel that appears
+		// mid-submit is never missed.
 		if (m_queue_pos < m_key_queue.size() || m_tab_queued)
 		{
 			log_plan_gate("queue playing");
@@ -2050,7 +1855,6 @@ namespace cbr::activities
 		}
 		if (!m_visible)
 		{
-			// Reset: release a possibly held Tab.
 			cancel_input_queue();
 			m_submitted = false;
 			return;
@@ -2059,29 +1863,23 @@ namespace cbr::activities
 		{
 			if (m_planned_hash != m_target_hash)
 			{
-				// The target changed (next round): clear and replan.
 				m_submitted      = false;
 				m_planned_hash   = 0;
 				m_submit_retries = 0;
 			}
 			else
 			{
-				// The game reset the selection after a failed submit (or the
-				// player moved the cursor): the old plan no longer applies,
-				// abandon it and replan from the live state next frame.
+				// The game reset the selection (or the player moved the cursor); the
+				// old plan no longer applies.
 				if (m_selected != m_planned_selected)
 				{
 					m_submitted = false;
 					return;
 				}
-				// A submit that never resolves (task-finished page, the game
-				// stopped reacting) must not retry forever: end the session.
-				// Measured from the epoch start (first submit), not from the
-				// latest resubmit - otherwise a retry loop refreshes the clock
-				// and the timeout never fires.
-				const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(m_submit_epoch_active
-				                                                                             ? std::chrono::steady_clock::now() - m_submit_epoch_start
-				                                                                             : std::chrono::steady_clock::now() - m_last_submit_at)
+				// Timeout measured from the epoch start (first submit), not from the
+				// latest resubmit - a retry loop would otherwise refresh the
+				// clock and the timeout never fires.
+				const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(m_submit_epoch_active ? std::chrono::steady_clock::now() - m_submit_epoch_start : std::chrono::steady_clock::now() - m_last_submit_at)
 				                         .count();
 				if (elapsed >= submit_total_timeout_ms)
 				{
@@ -2092,16 +1890,14 @@ namespace cbr::activities
 					}
 					return;
 				}
-				// The page is still on this round: the submit did not land yet.
 				// Retry after a throttle so we do not re-hold Tab every frame.
 				if (elapsed < retry_submit_ms)
 				{
 					log_plan_gate("submit throttle");
 					return;
 				}
-				// Several identical resubmits without a page change mean the
-				// planned answer never matches the game: force an answer
-				// recompute instead of replaying the same doomed plan.
+				// Identical resubmits without a page change mean the answer never
+				// matches; force a recompute instead of replaying the same plan.
 				if (++m_submit_retries > submit_retry_max)
 				{
 					m_submit_retries = 0;
@@ -2113,26 +1909,21 @@ namespace cbr::activities
 				m_submitted = false;
 			}
 		}
-		// Trust the cursor only after it has held on one slot for a couple of
-		// frames, and the selected model only once the page stopped animating
-		// (round-transition frames would seed the plan from a stale model):
-		// a single frame of edge noise otherwise seeds the whole move plan.
+		// A single frame of edge noise must not seed the whole move plan; trust
+		// the cursor and selected model only once each has been stable.
 		if (!m_cursor_seen || m_cursor_stable_frames < cursor_stable_frames || m_selected_stable_frames < selected_stable_frames
 		    || m_boxes.size() != static_cast<size_t>(option_count))
 		{
 			log_plan_gate("cursor/selected settling");
 			return;
 		}
-		// Build the async key queue: move to each slot whose state differs
-		// from the answer, flip it, then hold Tab to submit. Nothing here
-		// blocks; tick_input_queue() plays one step per session frame.
 		std::vector<queue_step> keys;
 		const std::array<bool, option_count> selected_before = m_selected;
 		m_planned_selected                                   = selected_before;
-		// m_planned_answer is pinned at tab_down (actual submit), not here:
-		// a replan between submit and the game's error banner must not lose
+		// m_planned_answer is pinned at tab_down (actual submit), not here: a
+		// replan between submit and the game's error banner must not lose
 		// what was actually submitted.
-		int cursor                                           = m_cursor_index;
+		int cursor = m_cursor_index;
 		for (int i = 1; i <= option_count; ++i)
 		{
 			const bool want = m_correct[i - 1];
@@ -2143,7 +1934,7 @@ namespace cbr::activities
 				queue_step enter;
 				enter.scan = VK_RETURN;
 				keys.push_back(enter);
-				m_selected[i - 1] = want; // local model of the new state
+				m_selected[i - 1] = want;
 				cursor            = i;
 			}
 		}
@@ -2156,9 +1947,6 @@ namespace cbr::activities
 		m_planned_hash = m_target_hash;
 		if (m_log)
 		{
-			// Diagnostic summary: the desired answer bits, the detected
-			// selected model before planning, the cursor anchor and the
-			// queued key sequence (R/L/U/D = move, E = enter, T = tab).
 			char ans[option_count + 1] = {};
 			char sel[option_count + 1] = {};
 			std::string keysdesc;
@@ -2191,7 +1979,7 @@ namespace cbr::activities
 			    keysdesc.c_str());
 		}
 #ifndef NDEBUG
-		m_dump_event = 1; // plan issued
+		m_dump_event = 1;
 #endif
 	}
 
@@ -2204,8 +1992,6 @@ namespace cbr::activities
 		const auto now = std::chrono::steady_clock::now();
 		if (m_tab_queued)
 		{
-			// Tab is being held; release after submit_hold_ms, then mark
-			// the round submitted. The loop keeps analyzing meanwhile.
 			const auto held = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_step_start).count();
 			if (held >= submit_hold_ms)
 			{
@@ -2219,17 +2005,15 @@ namespace cbr::activities
 				m_submitted      = true;
 				m_planned_hash   = m_target_hash;
 				m_last_submit_at = now;
-				// Start a submit epoch on the first submit of this round;
-				// resubmits keep the original epoch start so a game that
-				// never resolves the round (freeze, page gone) is bounded
-				// by submit_total_timeout_ms instead of retrying forever.
+				// Resubmits keep the epoch start so a round that never resolves
+				// is bounded by submit_total_timeout_ms.
 				if (!m_submit_epoch_active)
 				{
 					m_submit_epoch_active = true;
 					m_submit_epoch_start  = now;
 				}
 #ifndef NDEBUG
-				m_dump_event = 3; // tab up
+				m_dump_event = 3;
 #endif
 				set_behavior("NL"); // next level
 			}
@@ -2239,10 +2023,8 @@ namespace cbr::activities
 		{
 			return;
 		}
-		// The queue was planned for m_planned_hash; if the target moved
-		// since (new round or a still-settling page), every queued key is
-		// stale and must never play onto the current screen. This guards
-		// against a Tab that would otherwise land after the answer changed.
+		// The queue was planned for m_planned_hash; if the target moved since,
+		// every queued key is stale and must never play onto the current screen.
 		if (m_planned_hash != m_target_hash)
 		{
 			cancel_input_queue();
@@ -2256,9 +2038,8 @@ namespace cbr::activities
 			{
 				m_log->log("choose: tab down");
 			}
-			// Pin the submitted answer here: the game's error banner arrives
-			// ~2.4s later, by which time a replan may have overwritten
-			// m_planned_answer with a not-yet-submitted set.
+			// Pin the submitted answer here; by the time the game's error banner
+			// arrives, a replan may have overwritten m_planned_answer.
 			m_planned_answer = m_correct;
 #ifndef NDEBUG
 			m_dump_event = 2; // tab down
@@ -2270,8 +2051,8 @@ namespace cbr::activities
 			++m_queue_pos;
 			return;
 		}
-		// Ordinary tap: down, hold, up, gap (blocking per key is fine: at most
-		// ~50ms and the queue is short; the long Tab hold never blocks).
+		// Blocking per key is fine: at most ~50ms and the queue is short; the long
+		// Tab hold never blocks.
 		m_input->tap_key(step.scan, tap_hold_ms, tap_gap_ms);
 		++m_queue_pos;
 	}
@@ -2294,7 +2075,6 @@ namespace cbr::activities
 		int col              = (cursor - 1) % 2;
 		const int target_row = (target - 1) / 2;
 		const int target_col = (target - 1) % 2;
-		// Horizontal first, then vertical.
 		while (col != target_col)
 		{
 			queue_step k;
@@ -2314,14 +2094,10 @@ namespace cbr::activities
 		cursor = target;
 	}
 
-	// ---- debug frame dump ----
-
 #ifndef NDEBUG
 
 	namespace
 	{
-		// Write one captured frame as a 32-bit top-down BMP next to the exe.
-		// The caller draws overlay-primitive markers into the pixel copy.
 		void dump_frame_bmp(const core::frame& f, const std::vector<std::uint32_t>& px, int seq)
 		{
 			if (f.width <= 0 || f.height <= 0 || px.empty())
@@ -2375,9 +2151,6 @@ namespace cbr::activities
 		}
 	}
 
-	// Trigger dumps: first 10 frames of the session (startup trajectory),
-	// then every significant automation event so the failing moment is
-	// captured on disk for offline pixel comparison.
 	void choose_fingerprint::maybe_dump_frame(const core::frame& f)
 	{
 		if (f.width <= 0 || f.height <= 0 || f.bgra.empty())
@@ -2399,9 +2172,8 @@ namespace cbr::activities
 		if (m_dump_event != 0 && now - m_last_dump_at >= std::chrono::milliseconds(80))
 		{
 			m_last_dump_at = now;
-			// Overlay markers: correct slots blue, cursor yellow, target
-			// green, wrong-but-selected slots purple, candidates grey,
-			// match windows red.
+			// Marker colors: blue correct, yellow cursor, green target, purple
+			// wrong-but-selected, grey candidate, red match window.
 			std::vector<std::uint32_t> px = f.bgra;
 			const auto put_px             = [&](int x, int y, std::uint32_t c) {
                 if (x >= 0 && y >= 0 && x < f.width && y < f.height)
@@ -2453,8 +2225,6 @@ namespace cbr::activities
 
 #endif // NDEBUG
 
-	// ---- overlay ----
-
 	void choose_fingerprint::publish_overlay(const core::frame& f)
 	{
 		if (!m_overlay || !m_preferences || !m_preferences->overlay_enabled())
@@ -2475,8 +2245,6 @@ namespace cbr::activities
 			p.thickness = thickness;
 			primitives.push_back(p);
 		};
-		// No enclosing panel box: only the answer slots, the cursor and the
-		// target region are drawn.
 		for (int i = 0; i < option_count && i < static_cast<int>(m_boxes.size()); ++i)
 		{
 			if (m_correct[i])
@@ -2486,9 +2254,6 @@ namespace cbr::activities
 		}
 		for (int i = 0; i < option_count; ++i)
 		{
-			// Each answer slot's matched patch inside the full target
-			// fingerprint: a slot is a fragment, so only its own match
-			// window is marked, never the whole fingerprint.
 			if (m_correct[i] && m_match_boxes[i].w > 0 && m_match_boxes[i].h > 0)
 			{
 				add_rect(m_match_boxes[i], IM_COL32(40, 170, 255, 255), 1.5f);
@@ -2509,16 +2274,13 @@ namespace cbr::activities
 		}
 	}
 
-	// ---- session ----
-
 	core::detection_result choose_fingerprint::detect_active()
 	{
 		if (!m_capture)
 		{
 			return core::detection_result::not_detected;
 		}
-		// Reuse the frame cached by the detection poll (spec 12.4); do not
-		// run another screen capture here.
+		// Reuse the frame cached by the detection poll; no second capture.
 		const core::frame* f = m_capture->latest_full_frame();
 		if (!f)
 		{
@@ -2541,14 +2303,8 @@ namespace cbr::activities
 			const int budget = m_completed_any_level ? lost_exit_after_round_frames : lost_exit_frames;
 			if (!m_visible && !m_success_visible)
 			{
-				// The page is gone. Count the miss on every fast frame so the
-				// exit decision is prompt, but run the expensive capture+scan
-				// only once per locating_scan_interval frames (a full-frame
-				// scan costs ~250ms). Once a round was completed the
-				// round-transition window (success -> next round) is ~0.7s
-				// worst case, so the scan cadence keeps rediscovery latency
-				// well below the miss budget; a cold session keeps scanning
-				// every frame so the first page is still found quickly.
+				// Page gone: count misses on every fast frame, but run the
+				// expensive capture+scan only once per locating_scan_interval.
 				++m_lost_frames;
 				set_behavior("LC"); // locating
 				if (m_log && m_lost_frames == 5)
@@ -2593,8 +2349,8 @@ namespace cbr::activities
 				set_behavior(m_submitted ? "NL" : "IN"); // next round / auto in
 				tick_input_queue();                      // play queued keys while analyzing
 			}
-			// else: the page was just lost this frame; the miss is counted
-			// at the loop head on the next iteration.
+			// else: page lost this frame; the miss is counted at the loop head
+			// on the next iteration.
 			publish_overlay(f);
 			Sleep(frame_delay_ms);
 		}
@@ -2657,11 +2413,11 @@ namespace cbr::activities
 		m_submitted    = false;
 		m_planned_hash = 0;
 		m_planned_selected.fill(false);
-		m_tab_held         = false;
-		m_last_submit_at   = {};
+		m_tab_held            = false;
+		m_last_submit_at      = {};
 		m_submit_epoch_active = false;
 		m_submit_epoch_start  = {};
-		m_last_gate_log_at = {};
+		m_last_gate_log_at    = {};
 		cancel_input_queue();
 		m_completed_any_level = false;
 #ifndef NDEBUG
@@ -2678,6 +2434,6 @@ namespace cbr::activities
 		m_cache_frame_w = 0;
 		m_cache_frame_h = 0;
 		m_cache_valid   = false;
-		m_answer_stable = 0; // the answer is gone; the stability gate restarts
+		m_answer_stable = 0;
 	}
 } // namespace cbr::activities

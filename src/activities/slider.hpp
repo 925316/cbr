@@ -11,7 +11,6 @@
 
 namespace cbr::activities
 {
-	// Red bar sweeps white slots; a yellow gap on the active slot is the alignment target.
 	class slider : public core::activity
 	{
 	public:
@@ -22,11 +21,10 @@ namespace cbr::activities
 		void hide_overlay() override;
 		const char* category_code() const override
 		{
-			return "SL"; // HUD category: slider (spec table used A1 as a placeholder)
+			return "SL";
 		}
 
 	private:
-		// ---- analysis geometry (frame coordinates) ----
 		struct slot_model
 		{
 			int x1           = 0;
@@ -78,48 +76,41 @@ namespace cbr::activities
 		core::overlay_state_store* m_overlay     = nullptr;
 		core::input_simulator* m_input           = nullptr;
 
-		// ---- geometry lock ----
 		bool m_geometry_locked = false;
 		common::rect m_red{};
-		std::vector<slot_model> m_slots; // up to 8, sorted by x
+		std::vector<slot_model> m_slots;
 		double m_analysis_scale = 1.0;
 
-		std::vector<track_sample> m_history; // capped at 32
+		std::vector<track_sample> m_history;
 
 		double m_velocity = 0.0;
 
-		double m_velocity_prior = 0.0; // last bar's signed speed; reused on cold start
+		double m_velocity_prior = 0.0;
 
-		double m_worker_frame_ms = 8.0; // last worker capture cadence; press lead source
+		double m_worker_frame_ms = 8.0;
 
-		// ---- end-to-end latency calibration ----
-		// Measured press -> next bar visible; accounting only - the press lead is m_worker_frame_ms.
+		double m_latency_seconds = 0.060;
 
-		double m_latency_seconds = 0.060; // slow EMA after each press
+		int m_latency_sample_count = 0;
 
-		int m_latency_sample_count = 0; // 0 = not yet calibrated
-
-		int m_pending_press_bar = -1; // bar pressed; waiting for bar+1 to confirm
+		int m_pending_press_bar = -1;
 
 		std::chrono::steady_clock::time_point m_press_started_at{};
 
 		bool m_press_scheduled = false;
-		std::chrono::steady_clock::time_point m_press_at{}; // absolute fire time
+		std::chrono::steady_clock::time_point m_press_at{};
 
 		int m_press_hits   = 0;
 		int m_press_misses = 0;
 #ifndef NDEBUG
-		// ---- debug frame dump ----
-		// Phase A: session start trajectory (seq 00..09, ~500ms apart).
-		// Phase B: one keyframe after each Enter press (seq 10..29).
 		int m_dump_seq           = 0;
 		int m_dumped_press_total = -1;
 		std::chrono::steady_clock::time_point m_last_dump_at{};
 		void maybe_dump_frame(const core::frame& f);
 #endif
 
-		bool m_has_tracking_region = false; // valid while geometry is locked
-		common::rect m_tracking_region;     // frame coords; rebuilt when slots move
+		bool m_has_tracking_region = false;
+		common::rect m_tracking_region;
 		// Geometry lives in the locking capture's frame; sub-region captures shift the origin.
 		int m_lock_screen_x       = 0;
 		int m_lock_screen_y       = 0;
@@ -134,9 +125,8 @@ namespace cbr::activities
 		int to_screen_y_from_lock(int full_y) const;
 		void build_tracking_region(const core::frame& f);
 
-		// ---- state machine ----
-		int m_active_index            = -1; // slot with the yellow gap this frame (-1 none)
-		int m_expected_index          = 0;  // next slot we expect the gap on
+		int m_active_index            = -1;
+		int m_expected_index          = 0;
 		int m_last_yellow_index       = -1;
 		int m_miss_frames             = 0;
 		bool m_finish_pending_after_8 = false;
@@ -147,8 +137,6 @@ namespace cbr::activities
 		bool m_had_first_capture = false;
 		bool m_ever_found_yellow = false; // 10s first-search timeout applies only before the first find
 
-		// Consecutive in-game frames with no yellow: clears the stale slot after a few
-		// misses and bounds a permanently-missing gap (board visible, session over).
 		int m_yellow_miss_frames = 0;
 		std::chrono::steady_clock::time_point m_yellow_miss_started_at{};
 	};

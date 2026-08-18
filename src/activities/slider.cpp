@@ -3,7 +3,7 @@
 #include "activities/common/color.hpp"
 #include "activities/common/input_simulator.hpp"
 #include "activities/common/run_length.hpp"
-#include "core/dispatcher.hpp" // status_sink full definition
+#include "core/dispatcher.hpp"
 #include "core/logger.hpp"
 #include "core/overlay_preferences.hpp"
 #include "core/overlay_state_store.hpp"
@@ -36,9 +36,7 @@ namespace cbr::activities
 		constexpr double max_scale                      = 2.25;
 		const std::chrono::milliseconds cooldown_after_press(170);
 
-		// Yellow-miss guard: a few consecutive in-game frames without the gap mean the
-		// tracked slot is stale (restart the search); ~5s of silence after a find means
-		// the minigame finished or the user left - exit rather than wait forever.
+		// Yellow-miss guard: a stale slot resets after a few frames; a 5s silence means the minigame ended.
 		constexpr int yellow_miss_reset_after_frames = 3;
 		const std::chrono::milliseconds yellow_miss_stop_after(5000);
 
@@ -48,7 +46,6 @@ namespace cbr::activities
 		}
 
 #ifndef NDEBUG
-		// Debug: dump captured frames as BMPs to inspect the gap's true shape offline.
 		void dump_frame_bmp(const core::frame& f, int seq)
 		{
 			if (f.width <= 0 || f.height <= 0 || f.bgra.empty())
@@ -60,7 +57,6 @@ namespace cbr::activities
 			const std::uint32_t data_size = row_bytes * static_cast<std::uint32_t>(f.height);
 			const std::uint32_t file_size = 14u + 40u + data_size;
 			std::vector<std::uint8_t> bmp(file_size, 0);
-			// BITMAPFILEHEADER
 			bmp[0]  = 'B';
 			bmp[1]  = 'M';
 			bmp[2]  = static_cast<std::uint8_t>(file_size & 0xff);
@@ -68,23 +64,20 @@ namespace cbr::activities
 			bmp[4]  = static_cast<std::uint8_t>((file_size >> 16) & 0xff);
 			bmp[5]  = static_cast<std::uint8_t>((file_size >> 24) & 0xff);
 			bmp[10] = 14u + 40u;
-			// BITMAPINFOHEADER (40 bytes, BI_RGB, 32bpp top-down)
 			bmp[14] = 40u;
 			bmp[18] = static_cast<std::uint8_t>(f.width & 0xff);
 			bmp[19] = static_cast<std::uint8_t>((f.width >> 8) & 0xff);
 			bmp[20] = static_cast<std::uint8_t>((f.width >> 16) & 0xff);
 			bmp[21] = static_cast<std::uint8_t>((f.width >> 24) & 0xff);
-			// Negative height = top-down rows. Note: this is the two's
-			// complement of the height, NOT a bitwise NOT (which would be
-			// one less and corrupt the file so no decoder accepts it).
+			// Negative height = top-down; two's complement, not bitwise NOT.
 			const std::int32_t neg_h = -static_cast<std::int32_t>(f.height);
 			bmp[22]                  = static_cast<std::uint8_t>(neg_h & 0xff);
 			bmp[23]                  = static_cast<std::uint8_t>((neg_h >> 8) & 0xff);
 			bmp[24]                  = static_cast<std::uint8_t>((neg_h >> 16) & 0xff);
 			bmp[25]                  = static_cast<std::uint8_t>((neg_h >> 24) & 0xff);
-			bmp[26]                  = 1u;  // planes
-			bmp[28]                  = 32u; // bpp
-			// Pixel data: frame.bgra is already BGRA, same layout as a 32-bit BMP.
+			bmp[26]                  = 1u;
+			bmp[28]                  = 32u;
+			// frame.bgra is already BGRA, same layout as a 32-bit BMP.
 			std::memcpy(bmp.data() + 54u, f.bgra.data(), data_size);
 
 			wchar_t exe_path[MAX_PATH] = {};
@@ -327,7 +320,6 @@ namespace cbr::activities
 		{
 			return false;
 		}
-		// Detected bars as-is; missing slots extrapolated from the median gap.
 		m_slots.clear();
 		m_slots.reserve(8);
 		for (const common::rect& b : bars)
@@ -356,7 +348,6 @@ namespace cbr::activities
                 std::sort(ws.begin(), ws.end());
                 return ws.empty() ? 0 : ws[ws.size() / 2];
 			}();
-			// Fill left first: the common miss is the leftmost bar.
 			const int left_step = m_slots.front().x1 - median_gap;
 			int left_x          = left_step - median_gap;
 			while (m_slots.size() < 8 && left_x + median_w > 0)
@@ -377,7 +368,7 @@ namespace cbr::activities
 			}
 		}
 
-		// Keep slots sorted by x (fills insert on both ends).
+		// Fills insert on both ends; keep sorted by x.
 		std::sort(m_slots.begin(), m_slots.end(), [](const slot_model& a, const slot_model& b) {
 			return a.x1 < b.x1;
 		});
@@ -397,8 +388,7 @@ namespace cbr::activities
 			return yellow_measure{};
 		}
 
-		// Yellow is a hollow frame; scanning the full slot width merges the rails with
-		// the caps into one run. A narrow centre strip leaves only the two caps.
+		// Yellow is a hollow frame: a narrow centre strip leaves only the two caps.
 		const int cell_center = (sx1 + sx2) / 2;
 		const int strip_half  = scaled_px(8, local_scale);
 		const int scan_x1     = std::clamp(cell_center - strip_half, 0, f.width - 1);
@@ -433,7 +423,6 @@ namespace cbr::activities
 			return yellow_measure{};
 		}
 
-		// Pair runs; score rewards yellow mass and balanced caps, penalises asymmetry.
 		std::pair<int, int> top_run{};
 		std::pair<int, int> bottom_run{};
 		int yellow_pixels = 0;
@@ -616,7 +605,7 @@ namespace cbr::activities
 			const auto elapsed_ms    = std::chrono::duration_cast<std::chrono::milliseconds>(now_t - last.t).count();
 			if (std::abs(error - last.error) < 0.75 && elapsed_ms < 80)
 			{
-				return; // dedupe: too close in space and time
+				return;
 			}
 		}
 		m_history.push_back({now_t, error});
@@ -657,7 +646,7 @@ namespace cbr::activities
 			const double age      = std::chrono::duration<double>(now_t - s.t).count();
 			if (age > 0.250)
 			{
-				break; // history is time-ordered; older than the window: stop
+				break; // history is time-ordered
 			}
 			const double t       = -age; // 0 newest, negative older
 			const double recency = std::clamp(1.0 + t / 0.06, 0.0, 1.0);
@@ -800,7 +789,6 @@ namespace cbr::activities
 					primitives.push_back(gap);
 				}
 
-				// Prediction chevron at the predicted edge height, same gate as the press logic.
 				if (slot.gap_center_y > 0)
 				{
 					const int cursor_target_y = m_velocity >= 0.0 ? m_red.y : m_red.bottom();
@@ -982,7 +970,6 @@ namespace cbr::activities
 		}
 
 #ifndef NDEBUG
-		// Debug: why is the yellow gap never found in the focused sub-frame?
 		if (active < 0 && m_log && m_geometry_locked)
 		{
 			static std::chrono::steady_clock::time_point last_debug{};
@@ -1006,7 +993,6 @@ namespace cbr::activities
 				    m_tracking_region.y,
 				    m_tracking_region.w,
 				    m_tracking_region.h);
-				// Distinguish 'no yellow at all' from 'yellow off the centre strips'.
 				int yel_total = 0, yel_x1 = INT_MAX, yel_x2 = -1, yel_y1 = INT_MAX, yel_y2 = -1;
 				for (int y = 0; y < f.height; ++y)
 				{
@@ -1069,7 +1055,7 @@ namespace cbr::activities
 			// stale, so forget it and let the candidate search restart from expected.
 			if (m_yellow_miss_frames == 0)
 			{
-				m_yellow_miss_started_at = now_t; // fresh sustained-miss window
+				m_yellow_miss_started_at = now_t;
 			}
 			++m_yellow_miss_frames;
 			if (m_yellow_miss_frames >= yellow_miss_reset_after_frames)
@@ -1086,13 +1072,13 @@ namespace cbr::activities
 			}
 			if (!m_ever_found_yellow && now_t - m_search_started_at > std::chrono::seconds(10))
 			{
-				out_done = true; // no yellow found within 10s of the first search
+				out_done = true;
 				publish_overlay(f);
 				return true;
 			}
 			if (m_finish_pending_after_8 && now_t - m_finish_pending_at > std::chrono::milliseconds(650))
 			{
-				out_done = true; // done after the last press (rollback path)
+				out_done = true;
 				publish_overlay(f);
 				return true;
 			}
@@ -1114,11 +1100,10 @@ namespace cbr::activities
 
 		m_last_yellow_index                                    = active;
 		m_ever_found_yellow                                    = true;
-		m_yellow_miss_frames                                   = 0; // found again; streak is over
+		m_yellow_miss_frames                                   = 0;
 		m_slots[static_cast<std::size_t>(active)].gap_center_y = measure.center_y;
 		m_active_index                                         = active;
 
-		// Debug: log yellow motion once per ~300ms to pick the tracking target.
 #ifndef NDEBUG
 		{
 			static std::chrono::steady_clock::time_point last_obs{};
@@ -1297,7 +1282,7 @@ namespace cbr::activities
 			m_velocity_prior = -m_velocity;
 			m_history.clear();
 			m_expected_index    = std::min(7, active + 1);
-			m_pending_press_bar = active; // calibrate when bar+1 shows up
+			m_pending_press_bar = active;
 			m_press_scheduled   = false;
 			if (active == 7)
 			{
@@ -1317,8 +1302,7 @@ namespace cbr::activities
 		{
 			return core::detection_result::not_detected;
 		}
-		// Reuse the frame cached by the detection poll (spec 12.4); do not
-		// run another screen capture here.
+		// Reuse the frame cached by the detection poll; do not capture here.
 		const core::frame* f = m_capture->latest_full_frame();
 		if (!f)
 		{
@@ -1448,7 +1432,7 @@ namespace cbr::activities
 #endif
 		if (m_sink)
 		{
-			m_sink->set_behavior(""); // clear behavior
+			m_sink->set_behavior("");
 		}
 
 		return m_runtime->stop_requested() ? core::session_result::stopped : core::session_result::completed;
@@ -1457,10 +1441,6 @@ namespace cbr::activities
 #ifndef NDEBUG
 	void slider::maybe_dump_frame(const core::frame& f)
 	{
-		// Phase A (seq 00..09): session start trajectory, 500ms spacing.
-		// Phase B (seq 10..29): one keyframe right after each Enter press
-		// (captured on the iteration following the press), so offline
-		// inspection can verify alignment and the resulting slot transition.
 		const auto now = std::chrono::steady_clock::now();
 		if (m_dump_seq < 10)
 		{

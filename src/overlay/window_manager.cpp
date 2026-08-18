@@ -46,7 +46,7 @@ namespace cbr::overlay
 
 		struct game_window_search
 		{
-			const HWND* excluded; // hud/overlay handles
+			const HWND* excluded;
 			RECT best{};
 			bool found = false;
 		};
@@ -85,16 +85,11 @@ namespace cbr::overlay
 			HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
 			if (!process)
 			{
-				// Cannot inspect the owning process (access denied): do not treat
-				// the window as a candidate, matches_target_exe must gate every pick.
 				return TRUE;
 			}
 			DWORD size = MAX_PATH;
 			if (!QueryFullProcessImageNameW(process, 0, exe_name, &size))
 			{
-				// Cannot read the owning process image name (access denied or
-				// a transient failure): matches_target_exe must gate every
-				// pick, so this window is never a candidate.
 				CloseHandle(process);
 				return TRUE;
 			}
@@ -174,7 +169,6 @@ namespace cbr::overlay
 		RECT game_rect{};
 		if (!find_game_window_rect(game_rect))
 		{
-			// Game window minimized or gone: hide the overlay.
 			if (m_has_game_rect && m_overlay.hwnd())
 			{
 				ShowWindow(m_overlay.hwnd(), SW_HIDE);

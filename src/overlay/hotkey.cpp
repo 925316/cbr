@@ -28,7 +28,7 @@ namespace cbr::overlay
 		}
 		const bool down     = (GetAsyncKeyState(g_hotkey_vk) & 0x8000) != 0;
 		const bool was_down = m_key_down.exchange(down);
-		return down && !was_down; // rising edge
+		return down && !was_down;
 	}
 
 	bool hotkey::is_valid_vk(UINT vk)
@@ -39,7 +39,7 @@ namespace cbr::overlay
 		}
 		if (vk >= VK_LBUTTON && vk <= VK_XBUTTON2)
 		{
-			return false; // mouse buttons
+			return false;
 		}
 		if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU)
 		{

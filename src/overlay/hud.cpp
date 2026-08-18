@@ -51,10 +51,7 @@ namespace cbr::overlay
 		constexpr int init_width  = 320;
 		constexpr int init_height = 52;
 		const RECT pos            = clamped_position(init_width, init_height);
-		// WS_EX_LAYERED is required for DComp hit-testing: DWM decides
-		// click-through from the composed alpha, and WM_NCHITTEST is ignored
-		// for composition windows. HUD stays interactive (draggable), so no
-		// WS_EX_TRANSPARENT here.
+		// WS_EX_LAYERED: DWM decides click-through from the composed alpha (WM_NCHITTEST is ignored for composition windows); not WS_EX_TRANSPARENT, the HUD must stay draggable.
 		m_hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, hud_class_name, L"cbr hud", WS_POPUP, pos.left, pos.top, init_width, init_height, nullptr, nullptr, instance, nullptr);
 		if (!m_hwnd)
 		{
@@ -97,13 +94,13 @@ namespace cbr::overlay
 	{
 		m_category = std::move(category);
 		m_behavior = std::move(behavior);
-		m_finished = false; // a new task started
+		m_finished = false;
 	}
 
 	void hud::set_behavior(std::string behavior)
 	{
 		m_behavior = std::move(behavior);
-		m_finished = false; // a new task started
+		m_finished = false;
 	}
 
 	void hud::set_timer_text(std::string text)
@@ -113,7 +110,7 @@ namespace cbr::overlay
 
 	void hud::set_finished()
 	{
-		m_finished = true; // keep category + timer on the finished line
+		m_finished = true;
 	}
 
 	void hud::clear_running_state()
@@ -137,9 +134,6 @@ namespace cbr::overlay
 		ImFont* status_font = m_renderer.status_font();
 		ImFont* timer_font  = m_renderer.timer_font();
 
-		// The bubble window fills the client area at (0,0); screen position is
-		// owned by the Win32 window (set once at creation). Auto-resize lets
-		// imgui measure the content and draw the translucent panel.
 		ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
 		ImGui::SetNextWindowBgAlpha(0.5f);
 		ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
@@ -151,16 +145,12 @@ namespace cbr::overlay
 		{
 			draw_status_line(status_font, timer_font);
 		}
-		// Capture while the bubble window is still the current window:
-		// GetWindowSize() after End() returns garbage because the window
-		// stack has already been popped. IsWindowHovered() is equally
-		// context-bound, so grab both before the pop.
+		// Read before End(): window-stack-bound queries return garbage after the pop.
 		const ImVec2 content_size = ImGui::GetWindowSize();
 		const bool bubble_hovered = ImGui::IsWindowHovered();
 		ImGui::End();
 		ImGui::PopStyleVar(3);
 
-		// Drag: move the Win32 window while the bubble is grabbed.
 		if (bubble_hovered && ImGui::IsMouseDragging(ImGuiMouseButton_Left))
 		{
 			RECT current{};
@@ -181,13 +171,7 @@ namespace cbr::overlay
 			SetWindowPos(m_hwnd, HWND_TOPMOST, left, top, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
 		}
 
-		// Keep the Win32 window large enough for the auto-resized bubble.
-		// Grow-only by design: CalcWindowAutoFitSize() clamps the imgui window
-		// to the viewport WorkSize, and WorkSize follows the Win32 client rect.
-		// Shrinking the host window therefore feeds back into that clamp and
-		// collapses the bubble into a sliver (observed as 96x7 with the text
-		// clipped away). The transparent host area around a smaller bubble is
-		// invisible and click-through, so keeping slack is harmless.
+		// Grow-only: a smaller host window clamps the auto-sized bubble into a sliver; the transparent slack area is click-through, so it is harmless.
 		const int cw = static_cast<int>(content_size.x + 0.5f);
 		const int ch = static_cast<int>(content_size.y + 0.5f);
 		RECT window_rect{};
@@ -212,12 +196,11 @@ namespace cbr::overlay
 	void hud::draw_status_line(ImFont* status_font, ImFont* timer_font)
 	{
 		const bool idle     = m_category.empty() && m_behavior.empty() && m_timer_text.empty();
-		const bool finished = m_finished; // finished line locked: "N/A <category> <timer>"
+		const bool finished = m_finished;
 		const bool running  = !idle && !finished;
 
 		if (idle)
 		{
-			// Idle: "N/A F5"
 			ImGui::TextColored(ImVec4(210.0f / 255.0f, 220.0f / 255.0f, 230.0f / 255.0f, 1.0f), "N/A");
 			ImGui::SameLine();
 			ImGui::TextColored(ImVec4(120.0f / 255.0f, 135.0f / 255.0f, 150.0f / 255.0f, 1.0f),
@@ -226,8 +209,6 @@ namespace cbr::overlay
 		}
 		else if (running)
 		{
-			// Running: "<category> <behavior?> <timer>"; behavior code is omitted
-			// until modules define it.
 			ImGui::TextColored(ImVec4(210.0f / 255.0f, 220.0f / 255.0f, 230.0f / 255.0f, 1.0f),
 			    "%s%s%s",
 			    m_category.c_str(),
@@ -243,7 +224,6 @@ namespace cbr::overlay
 		}
 		else
 		{
-			// Finished: "N/A <category> <timer>"
 			ImGui::TextColored(ImVec4(210.0f / 255.0f, 220.0f / 255.0f, 230.0f / 255.0f, 1.0f), "N/A %s", m_category.c_str());
 			if (timer_font)
 			{
@@ -273,9 +253,7 @@ namespace cbr::overlay
 	{
 		MONITORINFO monitor_info{};
 		monitor_info.cbSize = sizeof(monitor_info);
-		// Nearest monitor: for a newly created window this is the primary
-		// one; after a drag it is the monitor the window sits on.
-		HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+		HMONITOR mon        = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
 		if (mon && GetMonitorInfoW(mon, &monitor_info))
 		{
 			return monitor_info.rcMonitor;
@@ -291,9 +269,7 @@ namespace cbr::overlay
 
 	RECT hud::clamped_position(int width, int height) const
 	{
-		// Top-center of the monitor, keeping the same distance from the top
-		// edge as before. Never center on the virtual desktop: it spans all
-		// monitors and can land the window at the edge of a secondary one.
+		// Top-center of the monitor, never the virtual desktop: it spans all monitors and can land the window off a secondary one.
 		const RECT mon           = monitor_rect(m_hwnd);
 		const int monitor_left   = static_cast<int>(mon.left);
 		const int monitor_top    = static_cast<int>(mon.top);
@@ -303,7 +279,6 @@ namespace cbr::overlay
 		int left = monitor_left + (monitor_width - width) / 2;
 		int top  = monitor_top + 50;
 
-		// Clamp to the monitor with a margin on every side.
 		left = std::max(monitor_left + hud_margin, std::min(left, monitor_left + monitor_width - width - hud_margin));
 		top  = std::max(monitor_top + hud_margin, std::min(top, monitor_top + monitor_height - height - hud_margin));
 		return RECT{left, top, left + width, top + height};
@@ -319,7 +294,7 @@ namespace cbr::overlay
 		}
 		if (m_renderer.wnd_proc(message, wparam, lparam))
 		{
-			return 0; // imgui consumed it
+			return 0;
 		}
 		return DefWindowProcW(hwnd, message, wparam, lparam);
 	}

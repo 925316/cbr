@@ -19,14 +19,9 @@ namespace cbr::overlay
 		bool create(HINSTANCE instance, int width, int height);
 		void destroy();
 
-		// Follow the game window: move/resize the overlay to match the game
-		// client rect and resize the swap chain when needed. Returns true when
-		// the overlay is visible over a live game window.
 		bool sync_to_game_rect(const RECT& game_client_rect);
 
-		// Render a fully transparent frame so DWM treats the overlay as
-		// click-through (DComp hit-testing follows the composed alpha).
-		// Call every frame once the overlay is visible.
+		// Transparent frames keep DWM hit-testing click-through; call every frame.
 		bool draw_frame();
 
 		HWND hwnd() const

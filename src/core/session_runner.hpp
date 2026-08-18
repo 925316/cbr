@@ -13,10 +13,7 @@ namespace cbr::core
 	class status_sink;
 	class logger;
 
-	// Owns the worker thread and module dispatch. The only object that writes
-	// runtime_control's running / stop_requested. No caller ever obtains the
-	// thread handle: stop_and_join() is called by the UI thread before the host
-	// is destroyed.
+	// Owns the worker thread; sole writer of runtime_control's running / stop_requested.
 	class session_runner
 	{
 	public:
@@ -25,21 +22,14 @@ namespace cbr::core
 		session_runner& operator=(const session_runner&) = delete;
 		~session_runner();
 
-		// Spawns the worker and returns immediately. Returns false when a
-		// worker is already running (start is ignored then, per 12.8).
+		// Returns false when a worker is already running.
 		bool start();
-		// Sets stop_requested (hotkey/UI, non-blocking).
 		void request_stop();
-		// Waits for the worker to finish and reaps the thread (UI thread).
 		void stop_and_join();
-		// Whether a session is currently running.
 		bool running() const;
 
 	private:
 		void worker_main();
-		// Returns true when the session may continue: the game window was re-found
-		// after target_lost and the detection loop should run again. False settles
-		// the session to idle.
 		bool handle_result(session_result result);
 
 		screen_capture& m_capture;
