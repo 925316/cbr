@@ -28,7 +28,6 @@ namespace cbr::core
 		void handle_status_message(WPARAM wparam, LPARAM lparam);
 		std::string take_status();
 		std::string take_behavior();
-		bool has_status() const;
 
 		static constexpr UINT status_message = WM_APP + 1; // claimed exclusively here
 

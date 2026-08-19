@@ -14,11 +14,6 @@ namespace cbr::overlay
 	{
 	public:
 		bool apply();
-		void release();
-		bool registered() const
-		{
-			return m_registered;
-		}
 
 		bool poll_edge();
 		bool try_acquire_press()

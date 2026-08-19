@@ -30,7 +30,6 @@ namespace cbr::activities
 			int x1           = 0;
 			int x2           = 0;
 			int gap_center_y = 0;
-			int score        = 0;
 		};
 
 		struct yellow_measure
@@ -62,6 +61,7 @@ namespace cbr::activities
 
 		void press_enter();
 		void publish_overlay(const core::frame& f);
+		void record_latency_sample(double measured);
 
 		double analysis_scale(const core::frame& f) const;
 		int scaled_px(double value, double scale) const;
@@ -112,18 +112,16 @@ namespace cbr::activities
 		bool m_has_tracking_region = false;
 		common::rect m_tracking_region;
 		// Geometry lives in the locking capture's frame; sub-region captures shift the origin.
-		int m_lock_screen_x       = 0;
-		int m_lock_screen_y       = 0;
-		int m_lock_frame_w        = 0;
-		int m_lock_frame_h        = 0;
-		double m_lock_to_screen_x = 1.0;
-		double m_lock_to_screen_y = 1.0;
+		int m_lock_frame_w = 0;
+		int m_lock_frame_h = 0;
+		common::lock_space m_lock{};
 		int to_local_x(const core::frame& f, int full_x) const;
 		int to_local_y(const core::frame& f, int full_y) const;
 		int to_full_y(const core::frame& f, int local_y) const;
 		int to_screen_x_from_lock(int full_x) const;
 		int to_screen_y_from_lock(int full_y) const;
 		void build_tracking_region(const core::frame& f);
+		void reset_geometry();
 
 		int m_active_index            = -1;
 		int m_expected_index          = 0;

@@ -4,7 +4,6 @@
 #include "overlay/hotkey.hpp"
 
 #include <algorithm>
-#include <cstdarg>
 #include <imgui_internal.h>
 
 namespace cbr::overlay
@@ -233,20 +232,6 @@ namespace cbr::overlay
 				ImGui::PopFont();
 			}
 		}
-	}
-
-	void hud::logf(const char* format, ...)
-	{
-		if (!m_logger)
-		{
-			return;
-		}
-		char buffer[512]{};
-		va_list args;
-		va_start(args, format);
-		vsnprintf(buffer, sizeof(buffer), format, args);
-		va_end(args);
-		m_logger->log(buffer);
 	}
 
 	RECT hud::monitor_rect(HWND hwnd) const

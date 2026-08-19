@@ -3,6 +3,7 @@
 #include "core/overlay_state_store.hpp"
 #include "overlay/renderer.hpp"
 
+#include <cstdint>
 #include <d3d11.h>
 #include <windows.h>
 
@@ -28,16 +29,12 @@ namespace cbr::overlay
 		{
 			return m_hwnd;
 		}
-		renderer& overlay_renderer()
-		{
-			return m_renderer;
-		}
 
 	private:
 		renderer m_renderer;
 		core::overlay_state_store* m_state_store = nullptr;
 		core::logger* m_logger                   = nullptr;
 		HWND m_hwnd                              = nullptr;
-		DWORD m_last_draw_log_ms                 = 0;
+		std::uint64_t m_last_draw_log_ms         = 0;
 	};
 }

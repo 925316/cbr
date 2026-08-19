@@ -6,26 +6,19 @@ namespace
 	{
 		switch (vk)
 		{
-		case VK_UP: return 0x48;
-		case VK_DOWN: return 0x50;
-		case VK_LEFT: return 0x4B;
-		case VK_RIGHT: return 0x4D;
-		case VK_RETURN: return 0x1C;
-		case VK_TAB: return 0x0F;
+		case VK_UP: return cbr::core::scan::up;
+		case VK_DOWN: return cbr::core::scan::down;
+		case VK_LEFT: return cbr::core::scan::left;
+		case VK_RIGHT: return cbr::core::scan::right;
+		case VK_RETURN: return cbr::core::scan::enter;
+		case VK_TAB: return cbr::core::scan::tab;
 		default: return static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
 		}
 	}
 
 	bool scan_code_is_extended(WORD vk)
 	{
-		switch (vk)
-		{
-		case VK_UP:
-		case VK_DOWN:
-		case VK_LEFT:
-		case VK_RIGHT: return true;
-		default: return false;
-		}
+		return cbr::core::scan::is_extended(lookup_scan_code(vk));
 	}
 
 	void send_scan(WORD scan_code, bool extended, bool key_up)
@@ -50,8 +43,11 @@ namespace cbr::core
 {
 	void input_simulator::tap_key(WORD vk, int tap_hold_ms, int tap_gap_ms)
 	{
-		WORD scan_code = lookup_scan_code(vk);
-		bool extended  = scan_code_is_extended(vk);
+		tap_scan(lookup_scan_code(vk), scan_code_is_extended(vk), tap_hold_ms, tap_gap_ms);
+	}
+
+	void input_simulator::tap_scan(WORD scan_code, bool extended, int tap_hold_ms, int tap_gap_ms)
+	{
 		scan_down(scan_code, extended);
 		Sleep(tap_hold_ms);
 		scan_up(scan_code, extended);

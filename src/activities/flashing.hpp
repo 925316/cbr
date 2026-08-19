@@ -66,6 +66,7 @@ namespace cbr::activities
 		bool is_activity_visible();                     // fresh capture (session loop)
 		bool is_activity_visible(const core::frame& f); // analyze a given frame (detection poll)
 		bool auto_locate_roi();
+		bool auto_locate_roi(const core::frame& f); // analyze a given frame, no capture
 		bool capture_roi(core::frame& f) const;
 		void update_pattern(const core::frame& f);
 		void update_selection(const core::frame& f);
@@ -99,16 +100,12 @@ namespace cbr::activities
 
 		bool m_circles_ready = false;
 		std::array<circle, grid_cells> m_circles{};
-		int m_circle_radius = 0;
 		common::rect m_roi{430, 285, 680, 540}; // frame coords
 		common::rect m_decoded{};               // lock coords
 		common::rect m_level_focus{};           // lock coords
 		bool m_level_focus_hit    = false;
 		double m_analysis_scale   = 1.0;
-		int m_lock_screen_x       = 0;
-		int m_lock_screen_y       = 0;
-		double m_lock_to_screen_x = 1.0;
-		double m_lock_to_screen_y = 1.0;
+		common::lock_space m_lock{};
 
 		int m_frame_count       = 0;
 		bool m_activity_visible = false;
@@ -123,7 +120,6 @@ namespace cbr::activities
 		bool m_target_ready          = false;
 		std::uint32_t m_target       = 0;
 		std::uint32_t m_answer_path  = 0;
-		bool m_auto_input_enabled    = false;
 		int m_pending_verify_col     = -1;
 		int m_pending_verify_retries = 0;
 		std::chrono::steady_clock::time_point m_final_submit_at{};
@@ -133,12 +129,15 @@ namespace cbr::activities
 		int m_repeat_count          = 0;
 		std::uint32_t m_flash_union = 0;
 		int m_blank_frames          = 0;
-		int m_detected_count        = 0;
 
 		int m_level_pending_slot  = 0;
 		int m_level_stable_frames = 0;
 		int m_level_miss_frames   = 0;
 		int m_observed_level_slot = 0;
 		int m_last_level_slot     = 0;
+
+		// Reused capture buffers so repeated captures do not reallocate per tick.
+		core::frame m_full_frame{};
+		core::frame m_roi_frame{};
 	};
 }

@@ -30,10 +30,6 @@ namespace cbr::overlay
 		{
 			return m_hwnd;
 		}
-		renderer& hud_renderer()
-		{
-			return m_renderer;
-		}
 
 		// Called from the Worker thread via dispatcher; category is a two-letter module code or "N/A", behavior a two-letter state code.
 		void set_status(std::string category, std::string behavior);
@@ -51,7 +47,6 @@ namespace cbr::overlay
 		void draw_status_line(ImFont* status_font, ImFont* timer_font);
 		RECT monitor_rect(HWND hwnd) const;
 		RECT clamped_position(int width, int height) const;
-		void logf(const char* format, ...);
 
 		renderer m_renderer;
 		HWND m_hwnd    = nullptr;

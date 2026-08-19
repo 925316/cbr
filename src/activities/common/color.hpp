@@ -27,10 +27,12 @@ namespace cbr::common
 		return (77 * r_of(px) + 150 * g_of(px) + 29 * b_of(px)) >> 8;
 	}
 
-	inline bool is_white_ui(std::uint32_t px)
+	// All channels above a floor with the r-g and r-b spreads bounded.
+	inline bool is_white(std::uint32_t px, int min_brightness, int max_pairwise_diff)
 	{
 		const int r = r_of(px), g = g_of(px), b = b_of(px);
-		return r > 175 && g > 175 && b > 175 && std::abs(r - g) < 55 && std::abs(r - b) < 55;
+		return r >= min_brightness && g >= min_brightness && b >= min_brightness &&
+		       std::abs(r - g) <= max_pairwise_diff && std::abs(r - b) <= max_pairwise_diff;
 	}
 
 	inline bool is_level_line(std::uint32_t px)
@@ -54,12 +56,6 @@ namespace cbr::common
 		return r >= 165 && g <= 95 && b <= 95 && r >= g + 70 && r >= b + 70;
 	}
 
-	inline bool is_white_210(std::uint32_t px)
-	{
-		const int r = r_of(px), g = g_of(px), b = b_of(px);
-		return r >= 210 && g >= 210 && b >= 210 && std::abs(r - g) <= 38 && std::abs(r - b) <= 38;
-	}
-
 	inline bool is_yellow(std::uint32_t px)
 	{
 		const int r = r_of(px), g = g_of(px), b = b_of(px);
@@ -72,6 +68,8 @@ namespace cbr::common
 		return g >= minimum && g * 100 > r * 128 && g * 100 > b * 120;
 	}
 
+	// Reserved for the sort activity: checks the full spread (max-min), which
+	// bounds |g-b| as well, unlike the pairwise is_white().
 	inline bool is_white_165(std::uint32_t px)
 	{
 		const int r = r_of(px), g = g_of(px), b = b_of(px);

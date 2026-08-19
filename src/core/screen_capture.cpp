@@ -1,4 +1,5 @@
 #include "core/screen_capture.hpp"
+#include "core/win32.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,43 +12,7 @@ namespace cbr::core
 {
 	namespace
 	{
-		constexpr int reference_height      = 1080;
-		constexpr wchar_t game_exe_prefix[] = L"GTA5";
-		constexpr wchar_t game_exe_suffix[] = L".exe";
-
-		bool matches_target_exe(const wchar_t* name)
-		{
-			const size_t length = wcslen(name);
-			if (length < 8)
-			{
-				return false;
-			}
-			return _wcsnicmp(name, game_exe_prefix, 4) == 0 && _wcsicmp(name + length - 4, game_exe_suffix) == 0;
-		}
-
-		bool read_client_rect(HWND window, RECT& out)
-		{
-			if (!window || !IsWindow(window) || !IsWindowVisible(window) || IsIconic(window))
-			{
-				return false;
-			}
-
-			RECT client{};
-			if (!GetClientRect(window, &client))
-			{
-				return false;
-			}
-
-			POINT top_left{client.left, client.top};
-			POINT bottom_right{client.right, client.bottom};
-			if (!ClientToScreen(window, &top_left) || !ClientToScreen(window, &bottom_right))
-			{
-				return false;
-			}
-
-			out = RECT{top_left.x, top_left.y, bottom_right.x, bottom_right.y};
-			return out.right > out.left && out.bottom > out.top;
-		}
+		constexpr int reference_height = 1080;
 
 		struct window_search
 		{
@@ -86,7 +51,7 @@ namespace cbr::core
 			}
 
 			RECT rect{};
-			if (!read_client_rect(window, rect))
+			if (!core::read_client_rect(window, rect))
 			{
 				return TRUE;
 			}
@@ -111,7 +76,7 @@ namespace cbr::core
 			int width          = 0;
 			int height         = 0;
 
-			~capture_resources()
+			void teardown()
 			{
 				if (old_bitmap)
 				{
@@ -125,6 +90,17 @@ namespace cbr::core
 				{
 					DeleteDC(memory_dc);
 				}
+				old_bitmap = nullptr;
+				bitmap     = nullptr;
+				memory_dc  = nullptr;
+				pixels     = nullptr;
+				width      = 0;
+				height     = 0;
+			}
+
+			~capture_resources()
+			{
+				teardown();
 			}
 
 			bool ensure(int width, int height)
@@ -134,18 +110,7 @@ namespace cbr::core
 					return true;
 				}
 
-				if (old_bitmap)
-				{
-					SelectObject(memory_dc, old_bitmap);
-				}
-				if (bitmap)
-				{
-					DeleteObject(bitmap);
-				}
-				if (memory_dc)
-				{
-					DeleteDC(memory_dc);
-				}
+				teardown();
 
 				memory_dc = CreateCompatibleDC(nullptr);
 				if (!memory_dc)
@@ -198,7 +163,7 @@ namespace cbr::core
 		{
 			do
 			{
-				if (matches_target_exe(entry.szExeFile))
+				if (core::matches_process_exe(entry.szExeFile))
 				{
 					pids.push_back(entry.th32ProcessID);
 				}
@@ -237,6 +202,16 @@ namespace cbr::core
 	}
 
 	bool screen_capture::capture_frame(frame& out, const RECT* region) const
+	{
+		return capture_into(out, region, false);
+	}
+
+	bool screen_capture::capture_frame_cached() const
+	{
+		return capture_into(m_latest_full, nullptr, true);
+	}
+
+	bool screen_capture::capture_into(frame& out, const RECT* region, bool cache) const
 	{
 		RECT client{};
 		if (!client_rect(client))
@@ -293,10 +268,8 @@ namespace cbr::core
 		out.bgra.resize(static_cast<size_t>(width) * height);
 
 		std::memcpy(out.bgra.data(), t_capture_resources.pixels, out.bgra.size() * sizeof(std::uint32_t));
-		if (!region)
+		if (cache)
 		{
-			// Cache the full-window capture: one StretchBlt per poll, shared by every module.
-			m_latest_full     = out;
 			m_has_latest_full = true;
 		}
 		return true;

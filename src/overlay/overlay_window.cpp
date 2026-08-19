@@ -1,6 +1,7 @@
 #include "overlay/overlay_window.hpp"
 
 #include "core/logger.hpp"
+#include "core/win32.hpp"
 
 #include <imgui.h>
 
@@ -103,7 +104,7 @@ namespace cbr::overlay
 			const BOOL visible = IsWindowVisible(m_hwnd);
 			RECT wr{};
 			GetWindowRect(m_hwnd, &wr);
-			const DWORD now_tick = GetTickCount();
+			const std::uint64_t now_tick = core::monotonic_now_ms();
 			if (has_draw && !primitives.empty() && now_tick - m_last_draw_log_ms >= 500)
 			{
 				m_logger->logf("overlay draw: take=%d n=%zu visible=%d rect=(%d,%d,%d,%d)", has_draw ? 1 : 0, primitives.size(), visible ? 1 : 0, wr.left, wr.top, wr.right, wr.bottom);

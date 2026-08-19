@@ -34,8 +34,6 @@ namespace cbr::overlay
 		// Forward a Win32 input message to imgui; returns true when imgui consumed it.
 		bool wnd_proc(UINT message, WPARAM wparam, LPARAM lparam);
 
-		ID3D11DeviceContext* context() const;
-		ImGuiContext* imgui_context() const;
 		HWND hwnd() const
 		{
 			return m_hwnd;
@@ -52,7 +50,6 @@ namespace cbr::overlay
 	private:
 		bool create_swap_chain(int width, int height);
 		void release_swap_chain();
-		void logf(const char* format, ...);
 
 		core::logger* m_logger           = nullptr;
 		ID3D11Device* m_device           = nullptr;

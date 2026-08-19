@@ -2,48 +2,14 @@
 
 #include "core/dispatcher.hpp"
 #include "core/logger.hpp"
+#include "core/win32.hpp"
 
-#include <cstdarg>
 #include <tlhelp32.h>
 
 namespace cbr::overlay
 {
 	namespace
 	{
-		bool matches_target_exe(const wchar_t* name)
-		{
-			const size_t length = wcslen(name);
-			if (length < 8)
-			{
-				return false;
-			}
-			return _wcsnicmp(name, L"GTA5", 4) == 0 && _wcsicmp(name + length - 4, L".exe") == 0;
-		}
-
-		bool read_client_rect(HWND window, RECT& out)
-		{
-			if (!window || !IsWindow(window) || !IsWindowVisible(window) || IsIconic(window))
-			{
-				return false;
-			}
-
-			RECT client{};
-			if (!GetClientRect(window, &client))
-			{
-				return false;
-			}
-
-			POINT top_left{client.left, client.top};
-			POINT bottom_right{client.right, client.bottom};
-			if (!ClientToScreen(window, &top_left) || !ClientToScreen(window, &bottom_right))
-			{
-				return false;
-			}
-
-			out = RECT{top_left.x, top_left.y, bottom_right.x, bottom_right.y};
-			return out.right > out.left && out.bottom > out.top;
-		}
-
 		struct game_window_search
 		{
 			const HWND* excluded;
@@ -68,7 +34,7 @@ namespace cbr::overlay
 			}
 
 			RECT rect{};
-			if (!read_client_rect(window, rect))
+			if (!core::read_client_rect(window, rect))
 			{
 				return TRUE;
 			}
@@ -95,7 +61,7 @@ namespace cbr::overlay
 			}
 			const wchar_t* base = wcsrchr(exe_name, L'\\');
 			base                = base ? base + 1 : exe_name;
-			if (!matches_target_exe(base))
+			if (!core::matches_process_exe(base))
 			{
 				CloseHandle(process);
 				return TRUE;
@@ -131,13 +97,13 @@ namespace cbr::overlay
 	{
 		if (!m_hud.create(instance))
 		{
-			logf("window_manager: hud create failed");
+			if (m_logger) m_logger->logf("window_manager: hud create failed");
 			destroy_all();
 			return false;
 		}
 		if (!m_overlay.create(instance, 640, 360))
 		{
-			logf("window_manager: overlay create failed");
+			if (m_logger) m_logger->logf("window_manager: overlay create failed");
 			destroy_all();
 			return false;
 		}
@@ -189,7 +155,7 @@ namespace cbr::overlay
 		if (moved || resized)
 		{
 			const bool synced = m_overlay.sync_to_game_rect(game_rect);
-			logf("overlay sync: rect=(%d,%d,%d,%d) synced=%d visible=%d",
+			if (m_logger) m_logger->logf("overlay sync: rect=(%d,%d,%d,%d) synced=%d visible=%d",
 			    game_rect.left,
 			    game_rect.top,
 			    game_rect.right,
@@ -226,19 +192,5 @@ namespace cbr::overlay
 		{
 			m_hotkey_callback();
 		}
-	}
-
-	void window_manager::logf(const char* format, ...)
-	{
-		if (!m_logger)
-		{
-			return;
-		}
-		char buffer[512]{};
-		va_list args;
-		va_start(args, format);
-		vsnprintf(buffer, sizeof(buffer), format, args);
-		va_end(args);
-		m_logger->log(buffer);
 	}
 }

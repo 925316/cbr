@@ -425,7 +425,7 @@ namespace cbr::activities
 		std::vector<std::uint8_t> bright(static_cast<size_t>(fw) * fh, 0);
 		for (int i = 0; i < fw * fh; ++i)
 		{
-			bright[i] = common::is_white_ui(f.bgra[i]) ? 1 : 0;
+			bright[i] = common::is_white(f.bgra[i], 176, 54) ? 1 : 0;
 		}
 
 		bridge_horizontal_gaps(bright, fw, fh, scaled_px(18.0));
@@ -678,7 +678,6 @@ namespace cbr::activities
 		out.components = best_components.rect;
 		out.signals    = best_signals.rect;
 		out.panel      = best_panel;
-		out.score      = best_score;
 		return true;
 	}
 
@@ -805,7 +804,7 @@ namespace cbr::activities
 			for (int x = std::max(0, sx); x < std::min(fw, ex); x += step)
 			{
 				++total;
-				if (common::is_white_ui(row[x]))
+				if (common::is_white(row[x], 176, 54))
 				{
 					++white;
 				}
@@ -998,6 +997,7 @@ namespace cbr::activities
 		double best = -1.0;
 		int best_x0 = 0;
 		int best_y0 = 0;
+		long long best_tcross = 0;
 		for (int y0 = 0; y0 + sh <= target.h; y0 += integral_step)
 		{
 			for (int x0 = 0; x0 + sw <= target.w; x0 += integral_step)
@@ -1027,11 +1027,10 @@ namespace cbr::activities
 				const double score = dot / std::sqrt(tvar * cvar);
 				if (score > best)
 				{
-					best = score;
-					best_x0
-						= x0;
-						best_y0
-							= y0;
+					best        = score;
+					best_x0     = x0;
+					best_y0     = y0;
+					best_tcross = tcross;
 				}
 			}
 		}
@@ -1055,39 +1054,9 @@ namespace cbr::activities
 		{
 			// NCC is dominated by the both-zero background agreement; the ridge-overlap
 			// rate concentrates on discriminating pixels and separates true from
-			// distractor slots better.
-			*overlap_out = -1.0;
-			if (best >= 0.0)
-			{
-				long long comp_ones = 0;
-				long long hit       = 0;
-				long long miss      = 0;
-				for (int y = 0; y < sh; y += sample_stride)
-				{
-					const std::uint8_t* trow = &target.data[static_cast<size_t>(best_y0 + y) * target.w + best_x0];
-					const std::uint8_t* crow = &scaled.data[static_cast<size_t>(y) * sw];
-					for (int x = 0; x < sw; x += sample_stride)
-					{
-						const int cv = crow[x];
-						if (cv)
-						{
-							++comp_ones;
-							if (trow[x])
-							{
-								++hit;
-							}
-							else
-							{
-								++miss;
-							}
-						}
-					}
-				}
-				if (comp_ones > 0)
-				{
-					*overlap_out = static_cast<double>(hit - miss) / comp_ones;
-				}
-			}
+			// distractor slots better. Masks are binary, so hit == tcross and
+			// comp_ones == csum at the winning position: no re-scan needed.
+			*overlap_out = best >= 0.0 ? static_cast<double>(2 * best_tcross - csum) / csum : -1.0;
 		}
 		return best;
 	}
@@ -1663,15 +1632,16 @@ namespace cbr::activities
 			{
 				m_success_frames = 0;
 			}
-			else
+			else if (m_success_frames + 1 < success_confirm_frames)
 			{
 				// Hold for a couple of frames so a single-frame white flash is
 				// never mistaken for a finished round.
 				++m_success_frames;
-				if (m_success_frames < success_confirm_frames)
-				{
-					return;
-				}
+				return;
+			}
+			else
+			{
+				++m_success_frames;
 				if (m_log)
 				{
 					m_log->logf("choose: success panel (w=%d%% r=%d%% -> %d%%)", first_white_pct, first_red_pct, fresh_white_pct);
@@ -1700,20 +1670,7 @@ namespace cbr::activities
 			m_success_frames = 0;
 			if (!m_error_hold)
 			{
-				// Record the rejected answer so answer_scores never proposes the same set again.
-				bool dup = false;
-				for (int f = 0; f < m_failed_set_count; ++f)
-				{
-					if (m_failed_sets[f] == m_planned_answer)
-					{
-						dup = true;
-						break;
-					}
-				}
-				if (!dup && m_failed_set_count < option_count)
-				{
-					m_failed_sets[m_failed_set_count++] = m_planned_answer;
-				}
+				record_failed_answer();
 				m_error_hold          = true;
 				m_error_hold_start    = std::chrono::steady_clock::now();
 				m_submit_epoch_active = false; // the game resolved the submit (with an error)
@@ -1833,6 +1790,21 @@ namespace cbr::activities
 		m_log->logf("choose: plan wait: %s (ans=%d sel=%d cur=%d)", reason, m_answer_stable, m_selected_stable_frames, m_cursor_stable_frames);
 	}
 
+	void choose_fingerprint::record_failed_answer()
+	{
+		for (int f = 0; f < m_failed_set_count; ++f)
+		{
+			if (m_failed_sets[f] == m_planned_answer)
+			{
+				return;
+			}
+		}
+		if (m_failed_set_count < option_count)
+		{
+			m_failed_sets[m_failed_set_count++] = m_planned_answer;
+		}
+	}
+
 	void choose_fingerprint::plan_and_run_automation()
 	{
 		if (!m_input)
@@ -1867,15 +1839,15 @@ namespace cbr::activities
 				m_planned_hash   = 0;
 				m_submit_retries = 0;
 			}
-			else
+			else if (m_selected != m_planned_selected)
 			{
 				// The game reset the selection (or the player moved the cursor); the
 				// old plan no longer applies.
-				if (m_selected != m_planned_selected)
-				{
-					m_submitted = false;
-					return;
-				}
+				m_submitted = false;
+				return;
+			}
+			else
+			{
 				// Timeout measured from the epoch start (first submit), not from the
 				// latest resubmit - a retry loop would otherwise refresh the
 				// clock and the timeout never fires.
@@ -1999,7 +1971,7 @@ namespace cbr::activities
 				{
 					m_log->logf("choose: tab up (held=%lldms)", static_cast<long long>(held));
 				}
-				m_input->scan_up(scan_tab, false);
+				m_input->scan_up(core::scan::tab, false);
 				m_tab_held       = false;
 				m_tab_queued     = false;
 				m_submitted      = true;
@@ -2044,7 +2016,7 @@ namespace cbr::activities
 #ifndef NDEBUG
 			m_dump_event = 2; // tab down
 #endif
-			m_input->scan_down(scan_tab, false);
+			m_input->scan_down(core::scan::tab, false);
 			m_tab_held   = true;
 			m_tab_queued = true;
 			m_step_start = now;
@@ -2061,7 +2033,7 @@ namespace cbr::activities
 	{
 		if (m_input && m_tab_held)
 		{
-			m_input->scan_up(scan_tab, false);
+			m_input->scan_up(core::scan::tab, false);
 		}
 		m_tab_held   = false;
 		m_tab_queued = false;
@@ -2297,6 +2269,8 @@ namespace cbr::activities
 		{
 			m_log->log("choose: session start");
 		}
+		// Reused across iterations: the full-frame buffer keeps its capacity (up to ~8 MB).
+		core::frame f;
 		while (!m_runtime->stop_requested() && !m_finish_requested)
 		{
 			++m_frame_count;
@@ -2321,7 +2295,6 @@ namespace cbr::activities
 					continue;
 				}
 			}
-			core::frame f;
 			if (!m_capture || !m_capture->capture_frame(f))
 			{
 				++m_lost_frames;
@@ -2368,7 +2341,7 @@ namespace cbr::activities
 	{
 		if (m_tab_held && m_input)
 		{
-			m_input->scan_up(scan_tab, false);
+			m_input->scan_up(core::scan::tab, false);
 			m_tab_held = false;
 		}
 		if (m_overlay)

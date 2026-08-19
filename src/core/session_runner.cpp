@@ -5,6 +5,7 @@
 #include "core/logger.hpp"
 #include "core/runtime_control.hpp"
 #include "core/screen_capture.hpp"
+#include "core/win32.hpp"
 
 #include <mmsystem.h>
 #include <string>
@@ -13,7 +14,7 @@ namespace cbr::core
 {
 	namespace
 	{
-		constexpr DWORD detection_timeout_ms = 20000;
+		constexpr std::uint64_t detection_timeout_ms = 20000;
 		constexpr DWORD poll_interval_ms     = 250;
 		constexpr int window_miss_limit      = 10;
 
@@ -85,12 +86,12 @@ namespace cbr::core
 		m_status.set_status("N/A");
 		log_worker(m_log, "session: detect");
 
-		const DWORD start_tick = GetTickCount();
+		const std::uint64_t start_tick = core::monotonic_now_ms();
 		int window_miss        = 0;
 
 		while (!m_runtime.stop_requested())
 		{
-			if (GetTickCount() - start_tick >= detection_timeout_ms)
+			if (core::monotonic_now_ms() - start_tick >= detection_timeout_ms)
 			{
 				log_worker(m_log, "session: detection timed out");
 				break;
@@ -109,9 +110,8 @@ namespace cbr::core
 			}
 			window_miss = 0;
 
-			// One full-window capture per poll, reused by every module.
-			core::frame probe;
-			if (!m_capture.capture_frame(probe))
+			// One full-window capture per poll, shared by every module.
+			if (!m_capture.capture_frame_cached())
 			{
 				Sleep(poll_interval_ms);
 				continue;

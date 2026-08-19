@@ -30,15 +30,6 @@ namespace cbr::overlay
 		bool create_all(HINSTANCE instance);
 		void destroy_all();
 
-		HWND hud_wnd() const
-		{
-			return m_hud.hwnd();
-		}
-		HWND overlay_wnd() const
-		{
-			return m_overlay.hwnd();
-		}
-
 		hud& hud_window()
 		{
 			return m_hud;
@@ -65,8 +56,6 @@ namespace cbr::overlay
 		void notify_hotkey();
 
 	private:
-		void logf(const char* format, ...);
-
 		bool find_game_window_rect(RECT& out) const;
 
 		core::logger* m_logger = nullptr;

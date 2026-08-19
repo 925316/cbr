@@ -50,20 +50,12 @@ namespace cbr::activities
 		static constexpr int low_conf_submit_frames = 6; // must fit inside one animation-state window together with settle
 		static constexpr double reference_height = 1080.0;
 
-		static constexpr WORD scan_up     = 0x48;
-		static constexpr WORD scan_down   = 0x50;
-		static constexpr WORD scan_left   = 0x4B;
-		static constexpr WORD scan_right  = 0x4D;
-		static constexpr WORD scan_return = 0x1C;
-		static constexpr WORD scan_tab    = 0x0F;
-
 		struct activity_layout
 		{
 			common::rect title_bar{};
 			common::rect components{};
 			common::rect signals{};
 			common::rect panel{};
-			int score = 0;
 		};
 
 		struct binary_mask
@@ -97,7 +89,6 @@ namespace cbr::activities
 			WORD scan     = 0;
 			bool extended = false;
 			bool tab_down = false;
-			bool tab_up   = false;
 		};
 
 		void plan_and_run_automation();
@@ -105,6 +96,8 @@ namespace cbr::activities
 		void cancel_input_queue();
 		void append_cursor_moves(int& cur, int target, std::vector<queue_step>& keys);
 		void log_plan_gate(const char* reason);
+		// Remember a rejected answer so answer_scores never proposes the same set again.
+		void record_failed_answer();
 
 		double analysis_scale(const core::frame& f) const;
 		int scaled_px(double value, double scale) const;

@@ -3,6 +3,7 @@
 #include "activities/common/color.hpp"
 #include "activities/common/input_simulator.hpp"
 #include "activities/common/run_length.hpp"
+#include "activities/common/scale.hpp"
 #include "core/dispatcher.hpp"
 #include "core/logger.hpp"
 #include "core/overlay_preferences.hpp"
@@ -38,20 +39,7 @@ namespace cbr::activities
 		constexpr int lost_exit_confirm_checks     = 3;
 		constexpr int tap_hold_ms                  = 20;
 		constexpr int tap_gap_ms                   = 30;
-		constexpr int timer_ms                     = 16;
-		constexpr WORD scan_up                     = 0x48;
-		constexpr WORD scan_down                   = 0x50;
-		constexpr WORD scan_left                   = 0x4B;
-		constexpr WORD scan_right                  = 0x4D;
-		constexpr WORD scan_return                 = 0x1C;
-		constexpr double baseline_screen_height_px = 1080.0;
-		constexpr double min_scale                 = 0.45;
-		constexpr double max_scale                 = 2.25;
-
-		double clamp_scale(double scale)
-		{
-			return std::clamp(scale, min_scale, max_scale);
-		}
+		constexpr int timer_ms = 16;
 
 		bool has_bit(std::uint32_t pattern, int index)
 		{
@@ -72,49 +60,42 @@ namespace cbr::activities
 
 	double flashing::analysis_scale(const core::frame& f) const
 	{
-		const double h = static_cast<double>(std::min(f.height, 1080));
-		return clamp_scale(h / baseline_screen_height_px);
+		return common::analysis_scale(f);
 	}
 
 	int flashing::scaled_px(double value, double scale) const
 	{
-		return std::max(1, static_cast<int>(std::lround(value * clamp_scale(scale))));
+		return common::scaled_px(value, scale);
 	}
 
 	int flashing::to_local_x(const core::frame& f, int lock_x) const
 	{
-		const double screen = m_lock_screen_x + lock_x * m_lock_to_screen_x;
-		return static_cast<int>(std::lround((screen - f.screen_x) / std::max(0.0001, f.to_screen_x)));
+		return m_lock.to_local_x(f, lock_x);
 	}
 
 	int flashing::to_local_y(const core::frame& f, int lock_y) const
 	{
-		const double screen = m_lock_screen_y + lock_y * m_lock_to_screen_y;
-		return static_cast<int>(std::lround((screen - f.screen_y) / std::max(0.0001, f.to_screen_y)));
+		return m_lock.to_local_y(f, lock_y);
 	}
 
 	int flashing::lock_size_to_local(double lock_px, const core::frame& f) const
 	{
-		const double screen = lock_px * m_lock_to_screen_x;
-		return std::max(1, static_cast<int>(std::lround(screen / std::max(0.0001, f.to_screen_x))));
+		return m_lock.size_to_local(lock_px, f);
 	}
 
 	int flashing::to_lock_x(const core::frame& f, int local_x) const
 	{
-		const double screen = f.screen_x + local_x * f.to_screen_x;
-		return static_cast<int>(std::lround((screen - m_lock_screen_x) / std::max(0.0001, m_lock_to_screen_x)));
+		return m_lock.to_lock_x(f, local_x);
 	}
 
 	int flashing::to_lock_y(const core::frame& f, int local_y) const
 	{
-		const double screen = f.screen_y + local_y * f.to_screen_y;
-		return static_cast<int>(std::lround((screen - m_lock_screen_y) / std::max(0.0001, m_lock_to_screen_y)));
+		return m_lock.to_lock_y(f, local_y);
 	}
 
 	int flashing::lock_size_to_lock(double local_px, const core::frame& f) const
 	{
-		const double screen = local_px * f.to_screen_x;
-		return std::max(1, static_cast<int>(std::lround(screen / std::max(0.0001, m_lock_to_screen_x))));
+		return m_lock.size_to_lock(local_px, f);
 	}
 
 	std::vector<flashing::white_bar> flashing::find_white_bars(const core::frame& f)
@@ -147,13 +128,13 @@ namespace cbr::activities
 			const std::uint32_t* line = f.bgra.data() + static_cast<std::size_t>(y) * f.width;
 			for (int x = 0; x < f.width;)
 			{
-				if (!common::is_white_ui(line[x]))
+				if (!common::is_white(line[x], 176, 54))
 				{
 					++x;
 					continue;
 				}
 				const int xs = x;
-				while (x < f.width && common::is_white_ui(line[x]))
+				while (x < f.width && common::is_white(line[x], 176, 54))
 				{
 					++x;
 				}
@@ -216,7 +197,7 @@ namespace cbr::activities
 				const std::uint32_t* line = f.bgra.data() + static_cast<std::size_t>(y) * f.width;
 				for (int x = b.x1; x <= b.x2; ++x)
 				{
-					if (common::is_white_ui(line[x]))
+					if (common::is_white(line[x], 176, 54))
 					{
 						++white;
 					}
@@ -469,7 +450,6 @@ namespace cbr::activities
 				m_circles[row * grid_cols + col] = {tl.x + col * pitch_x, tl.y + row * pitch_y, radius, 70};
 			}
 		}
-		m_circle_radius = radius;
 		return true;
 	}
 
@@ -799,6 +779,11 @@ namespace cbr::activities
 		{
 			return false;
 		}
+		return auto_locate_roi(f);
+	}
+
+	bool flashing::auto_locate_roi(const core::frame& f)
+	{
 		m_analysis_scale   = analysis_scale(f);
 		const double scale = m_analysis_scale;
 
@@ -830,7 +815,7 @@ namespace cbr::activities
 			int run = 0, best = 0;
 			for (int y = signal.rect.y; y < signal.rect.bottom(); ++y)
 			{
-				if (common::is_white_ui(f.bgra[static_cast<std::size_t>(y) * f.width + x]))
+				if (common::is_white(f.bgra[static_cast<std::size_t>(y) * f.width + x], 176, 54))
 				{
 					++run;
 					best = std::max(best, run);
@@ -888,12 +873,9 @@ namespace cbr::activities
 
 		if (detect_circles(f, roi_x, roi_y, cw, ch))
 		{
-			m_lock_screen_x    = f.screen_x;
-			m_lock_screen_y    = f.screen_y;
-			m_lock_to_screen_x = f.to_screen_x;
-			m_lock_to_screen_y = f.to_screen_y;
-			m_decoded          = decoded.rect;
-			const int pad      = scaled_px(24, scale);
+			m_lock              = {f.screen_x, f.screen_y, f.to_screen_x, f.to_screen_y};
+			m_decoded           = decoded.rect;
+			const int pad       = scaled_px(24, scale);
 			m_roi.x            = std::max(0, roi_x - pad);
 			m_roi.y            = std::max(0, roi_y - pad);
 			m_roi.w            = std::min(f.width - m_roi.x, cw + pad * 2);
@@ -947,10 +929,10 @@ namespace cbr::activities
 			return false;
 		}
 		RECT region;
-		region.left   = static_cast<LONG>(std::lround(m_lock_screen_x + m_roi.x * m_lock_to_screen_x));
-		region.top    = static_cast<LONG>(std::lround(m_lock_screen_y + m_roi.y * m_lock_to_screen_y));
-		region.right  = static_cast<LONG>(std::lround(m_lock_screen_x + m_roi.right() * m_lock_to_screen_x));
-		region.bottom = static_cast<LONG>(std::lround(m_lock_screen_y + m_roi.bottom() * m_lock_to_screen_y));
+		region.left   = m_lock.to_screen_x_from_lock(m_roi.x);
+		region.top    = m_lock.to_screen_y_from_lock(m_roi.y);
+		region.right  = m_lock.to_screen_x_from_lock(m_roi.right());
+		region.bottom = m_lock.to_screen_y_from_lock(m_roi.bottom());
 		return m_capture->capture_frame(f, &region);
 	}
 
@@ -1022,7 +1004,7 @@ namespace cbr::activities
 						continue;
 					}
 					++samples;
-					if (common::is_white_ui(f.bgra[static_cast<std::size_t>(py) * f.width + px]))
+					if (common::is_white(f.bgra[static_cast<std::size_t>(py) * f.width + px], 176, 54))
 					{
 						++white;
 					}
@@ -1099,7 +1081,6 @@ namespace cbr::activities
 		++m_blank_frames;
 		if (m_flash_union != 0 && m_blank_frames >= 2)
 		{
-			++m_detected_count;
 			record_completed_flash(m_flash_union);
 			m_flash_union = 0;
 		}
@@ -1120,7 +1101,6 @@ namespace cbr::activities
 		{
 			m_target             = p;
 			m_target_ready       = true;
-			m_auto_input_enabled = true;
 			m_pending_verify_col = -1;
 			m_final_submit_at    = std::chrono::steady_clock::time_point{};
 			m_answer_path        = p;
@@ -1141,14 +1121,12 @@ namespace cbr::activities
 		{
 			return;
 		}
-		m_input->scan_down(scan, extended);
-		Sleep(tap_hold_ms);
-		m_input->scan_up(scan, extended);
+		m_input->tap_scan(scan, extended, tap_hold_ms, 0);
 	}
 
 	void flashing::tick_auto_input()
 	{
-		if (!m_auto_input_enabled || !m_target_ready)
+		if (!m_target_ready)
 		{
 			return;
 		}
@@ -1188,44 +1166,41 @@ namespace cbr::activities
 			return;
 		}
 
-		if (m_pending_verify_col >= 0)
+		if (m_pending_verify_col >= 0 && selected_col > m_pending_verify_col)
 		{
-			if (selected_col > m_pending_verify_col)
+			// Cursor cleared the pending column: the previous press landed.
+			m_pending_verify_retries = 0;
+			if (m_pending_verify_col >= last_target_col)
 			{
-				// Cursor cleared the pending column: the previous press landed.
-				m_pending_verify_retries = 0;
-				if (m_pending_verify_col >= last_target_col)
+				m_completed_any_level = true;
+				m_final_submit_at     = now;
+				if (m_sink)
 				{
-					m_completed_any_level = true;
-					m_final_submit_at     = now;
-					if (m_sink)
-					{
-						m_sink->set_behavior("DN");
-					}
-					return;
+					m_sink->set_behavior("DN");
 				}
+				return;
 			}
-			else
+		}
+		if (m_pending_verify_col >= 0 && selected_col <= m_pending_verify_col)
+		{
+			// The press was lost or misdetected; earlier columns need a bounded re-press or the session hangs.
+			if (m_pending_verify_col >= last_target_col)
 			{
-				// The press was lost or misdetected; earlier columns need a bounded re-press or the session hangs.
-				if (m_pending_verify_col >= last_target_col)
-				{
-					return;
-				}
-				if (m_pending_verify_retries >= verify_stall_retry_limit)
-				{
-					if (m_log)
-					{
-						m_log->logf("flashing: col %d stalled after %d re-presses, reset round (frame %d)", m_pending_verify_col, m_pending_verify_retries, m_frame_count);
-					}
-					clear_level_state();
-					return;
-				}
-				++m_pending_verify_retries;
+				return;
+			}
+			if (m_pending_verify_retries >= verify_stall_retry_limit)
+			{
 				if (m_log)
 				{
-					m_log->logf("flashing: col %d stalled, re-press %d/%d (frame %d)", m_pending_verify_col, m_pending_verify_retries, verify_stall_retry_limit, m_frame_count);
+					m_log->logf("flashing: col %d stalled after %d re-presses, reset round (frame %d)", m_pending_verify_col, m_pending_verify_retries, m_frame_count);
 				}
+				clear_level_state();
+				return;
+			}
+			++m_pending_verify_retries;
+			if (m_log)
+			{
+				m_log->logf("flashing: col %d stalled, re-press %d/%d (frame %d)", m_pending_verify_col, m_pending_verify_retries, verify_stall_retry_limit, m_frame_count);
 			}
 		}
 
@@ -1244,21 +1219,21 @@ namespace cbr::activities
 		{
 			for (int r = selected_row; r < target_row; ++r)
 			{
-				keys.push_back(scan_down);
+				keys.push_back(core::scan::down);
 			}
 		}
 		else if (selected_row > target_row)
 		{
 			for (int r = target_row; r < selected_row; ++r)
 			{
-				keys.push_back(scan_up);
+				keys.push_back(core::scan::up);
 			}
 		}
-		keys.push_back(scan_return);
+		keys.push_back(core::scan::enter);
 
 		for (const WORD scan : keys)
 		{
-			const bool extended = (scan == scan_up || scan == scan_down || scan == scan_left || scan == scan_right);
+			const bool extended = core::scan::is_extended(scan);
 			press_scan_code(scan, extended);
 			Sleep(tap_gap_ms);
 		}
@@ -1290,8 +1265,8 @@ namespace cbr::activities
 		std::vector<core::overlay_primitive> primitives;
 		if (m_circles_ready)
 		{
-			const double csx = m_lock_to_screen_x > 0.0 ? m_lock_to_screen_x : 1.0;
-			const double csy = m_lock_to_screen_y > 0.0 ? m_lock_to_screen_y : 1.0;
+			const double csx = m_lock.to_screen_x > 0.0 ? m_lock.to_screen_x : 1.0;
+			const double csy = m_lock.to_screen_y > 0.0 ? m_lock.to_screen_y : 1.0;
 
 			for (int idx = 0; idx < grid_cells; ++idx)
 			{
@@ -1347,28 +1322,27 @@ namespace cbr::activities
 		const auto now = std::chrono::steady_clock::now();
 		++m_frame_count;
 		const bool detect_blue = !m_target_ready;
+		const bool interval_check = m_frame_count % activity_check_interval_frames == 0;
 
-		if (m_circles_ready && m_frame_count % activity_check_interval_frames == 0)
+		// Level checking and the activity-visibility check share one full-window
+		// capture per tick instead of capturing the same frame twice.
+		const bool want_full = !m_circles_ready || interval_check;
+		const bool have_full = want_full && m_capture && m_capture->capture_frame(m_full_frame);
+
+		if (m_circles_ready && interval_check && have_full && update_level(m_full_frame))
 		{
-			core::frame full;
-			if (m_capture && m_capture->capture_frame(full))
+			if (m_log)
 			{
-				if (update_level(full))
-				{
-					if (m_log)
-					{
-						m_log->logf("flashing: level change -> slot %d", m_last_level_slot);
-					}
-					return;
-				}
+				m_log->logf("flashing: level change -> slot %d", m_last_level_slot);
 			}
+			return;
 		}
 
 		// Level learning must still notice a page loss, so the check never stops once locked.
-		const bool check_activity = !m_circles_ready || m_frame_count % activity_check_interval_frames == 0;
+		const bool check_activity = !m_circles_ready || interval_check;
 		if (check_activity)
 		{
-			m_activity_visible = is_activity_visible();
+			m_activity_visible = have_full ? is_activity_visible(m_full_frame) : is_activity_visible();
 			if (!m_activity_visible)
 			{
 				if (m_lost_since == std::chrono::steady_clock::time_point{})
@@ -1401,7 +1375,14 @@ namespace cbr::activities
 
 		if (!m_circles_ready)
 		{
-			auto_locate_roi();
+			if (have_full)
+			{
+				auto_locate_roi(m_full_frame);
+			}
+			else
+			{
+				auto_locate_roi();
+			}
 			return;
 		}
 
@@ -1422,8 +1403,9 @@ namespace cbr::activities
 				}
 				clear_level_state();
 				m_last_level_slot = 0;
+				return;
 			}
-			else if (m_submit_page_lost && m_activity_visible)
+			if (m_submit_page_lost && m_activity_visible)
 			{
 				if (m_log)
 				{
@@ -1432,22 +1414,22 @@ namespace cbr::activities
 				m_submit_page_lost = false;
 				clear_level_state();
 				m_last_level_slot = 0;
+				return;
 			}
-			else if (m_log && m_frame_count % 60 == 0)
+			if (m_log && m_frame_count % 60 == 0)
 			{
 				m_log->logf("flashing: awaiting submit (frame %d, visible %d, lost %d, page_lost %d)", m_frame_count, m_activity_visible, m_lost_frames, m_submit_page_lost);
 			}
 			return;
 		}
 
-		core::frame f;
-		if (!capture_roi(f))
+		if (!capture_roi(m_roi_frame))
 		{
 			++m_lost_frames;
 			return;
 		}
-		update_pattern(f);
-		update_selection(f);
+		update_pattern(m_roi_frame);
+		update_selection(m_roi_frame);
 
 		if (detect_blue)
 		{
@@ -1468,14 +1450,12 @@ namespace cbr::activities
 		m_completed_any_level    = false;
 		m_submit_page_lost       = false;
 		m_circles_ready          = false;
-		m_circle_radius          = 0;
 		m_current_pattern        = 0;
 		m_selected_index         = -1;
 		m_selected_stable_frames = 0;
 		m_target_ready           = false;
 		m_target                 = 0;
 		m_answer_path            = 0;
-		m_auto_input_enabled     = false;
 		m_pending_verify_col     = -1;
 		m_pending_verify_retries = 0;
 		m_final_submit_at        = std::chrono::steady_clock::time_point{};
@@ -1484,7 +1464,6 @@ namespace cbr::activities
 		m_repeat_count           = 0;
 		m_flash_union            = 0;
 		m_blank_frames           = 0;
-		m_detected_count         = 0;
 		m_level_pending_slot     = 0;
 		m_level_stable_frames    = 0;
 		m_level_miss_frames      = 0;
@@ -1504,7 +1483,6 @@ namespace cbr::activities
 		m_target_ready           = false;
 		m_target                 = 0;
 		m_answer_path            = 0;
-		m_auto_input_enabled     = false;
 		m_pending_verify_col     = -1;
 		m_pending_verify_retries = 0;
 		m_final_submit_at        = std::chrono::steady_clock::time_point{};
@@ -1513,7 +1491,6 @@ namespace cbr::activities
 		m_repeat_count           = 0;
 		m_flash_union            = 0;
 		m_blank_frames           = 0;
-		m_detected_count         = 0;
 		m_level_pending_slot     = 0;
 		m_level_stable_frames    = 0;
 		m_level_miss_frames      = 0;

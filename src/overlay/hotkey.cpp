@@ -13,13 +13,6 @@ namespace cbr::overlay
 		return m_registered;
 	}
 
-	void hotkey::release()
-	{
-		UnregisterHotKey(nullptr, g_hotkey_id);
-		m_registered = false;
-		m_key_down   = false;
-	}
-
 	bool hotkey::poll_edge()
 	{
 		if (!is_valid_vk(g_hotkey_vk))

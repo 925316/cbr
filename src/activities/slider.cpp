@@ -3,6 +3,7 @@
 #include "activities/common/color.hpp"
 #include "activities/common/input_simulator.hpp"
 #include "activities/common/run_length.hpp"
+#include "activities/common/scale.hpp"
 #include "core/dispatcher.hpp"
 #include "core/logger.hpp"
 #include "core/overlay_preferences.hpp"
@@ -26,24 +27,15 @@ namespace cbr::activities
 {
 	namespace
 	{
-		constexpr double baseline_screen_height_px      = 1080.0;
 		constexpr double edge_trigger_zone_px           = 80.0;
 		constexpr double min_usable_velocity_px_per_sec = 25.0;
 		constexpr double late_grace_seconds             = 0.010;
 		constexpr double invalid_prediction_seconds     = 999.0;
-		constexpr WORD main_enter_scan_code             = 0x1C;
-		constexpr double min_scale                      = 0.45;
-		constexpr double max_scale                      = 2.25;
 		const std::chrono::milliseconds cooldown_after_press(170);
 
 		// Yellow-miss guard: a stale slot resets after a few frames; a 5s silence means the minigame ended.
 		constexpr int yellow_miss_reset_after_frames = 3;
 		const std::chrono::milliseconds yellow_miss_stop_after(5000);
-
-		double clamp_scale(double scale)
-		{
-			return std::clamp(scale, min_scale, max_scale);
-		}
 
 #ifndef NDEBUG
 		void dump_frame_bmp(const core::frame& f, int seq)
@@ -115,13 +107,12 @@ namespace cbr::activities
 
 	double slider::analysis_scale(const core::frame& f) const
 	{
-		const double h = static_cast<double>(std::min(f.height, 1080));
-		return clamp_scale(h / baseline_screen_height_px);
+		return common::analysis_scale(f);
 	}
 
 	int slider::scaled_px(double value, double scale) const
 	{
-		return std::max(1, static_cast<int>(std::lround(value * clamp_scale(scale))));
+		return common::scaled_px(value, scale);
 	}
 
 	bool slider::locate_red_bar(const core::frame& f)
@@ -221,7 +212,7 @@ namespace cbr::activities
 			const std::uint32_t* row = f.bgra.data() + static_cast<std::size_t>(y) * f.width;
 			for (int x = roi_x1; x < roi_x2; ++x)
 			{
-				if (common::is_white_210(row[x]))
+				if (common::is_white(row[x], 210, 38))
 				{
 					++col_counts[x];
 				}
@@ -248,7 +239,7 @@ namespace cbr::activities
 				int count                = 0;
 				for (int x = x1; x <= x2; ++x)
 				{
-					if (common::is_white_210(row[x]))
+					if (common::is_white(row[x], 210, 38))
 					{
 						++count;
 					}
@@ -495,13 +486,10 @@ namespace cbr::activities
 		{
 			return false;
 		}
-		m_geometry_locked  = true;
-		m_lock_screen_x    = f.screen_x;
-		m_lock_screen_y    = f.screen_y;
-		m_lock_frame_w     = f.width;
-		m_lock_frame_h     = f.height;
-		m_lock_to_screen_x = f.to_screen_x;
-		m_lock_to_screen_y = f.to_screen_y;
+		m_geometry_locked = true;
+		m_lock           = {f.screen_x, f.screen_y, f.to_screen_x, f.to_screen_y};
+		m_lock_frame_w   = f.width;
+		m_lock_frame_h   = f.height;
 		build_tracking_region(f);
 		return true;
 	}
@@ -519,30 +507,27 @@ namespace cbr::activities
 
 	int slider::to_local_x(const core::frame& f, int full_x) const
 	{
-		const double screen_x = m_lock_screen_x + full_x * m_lock_to_screen_x;
-		return static_cast<int>(std::lround((screen_x - f.screen_x) / std::max(0.0001, f.to_screen_x)));
+		return m_lock.to_local_x(f, full_x);
 	}
 
 	int slider::to_local_y(const core::frame& f, int full_y) const
 	{
-		const double screen_y = m_lock_screen_y + full_y * m_lock_to_screen_y;
-		return static_cast<int>(std::lround((screen_y - f.screen_y) / std::max(0.0001, f.to_screen_y)));
+		return m_lock.to_local_y(f, full_y);
 	}
 
 	int slider::to_full_y(const core::frame& f, int local_y) const
 	{
-		const double screen_y = f.screen_y + local_y * f.to_screen_y;
-		return static_cast<int>(std::lround((screen_y - m_lock_screen_y) / std::max(0.0001, m_lock_to_screen_y)));
+		return m_lock.to_lock_y(f, local_y);
 	}
 
 	int slider::to_screen_x_from_lock(int full_x) const
 	{
-		return static_cast<int>(std::lround(m_lock_screen_x + full_x * m_lock_to_screen_x));
+		return m_lock.to_screen_x_from_lock(full_x);
 	}
 
 	int slider::to_screen_y_from_lock(int full_y) const
 	{
-		return static_cast<int>(std::lround(m_lock_screen_y + full_y * m_lock_to_screen_y));
+		return m_lock.to_screen_y_from_lock(full_y);
 	}
 
 	void slider::build_tracking_region(const core::frame& f)
@@ -701,9 +686,29 @@ namespace cbr::activities
 		{
 			return;
 		}
-		m_input->scan_down(main_enter_scan_code, false);
-		Sleep(42);
-		m_input->scan_up(main_enter_scan_code, false);
+		m_input->tap_scan(core::scan::enter, false, 42, 0);
+	}
+
+	void slider::record_latency_sample(double measured)
+	{
+		if (m_latency_sample_count == 0)
+		{
+			// Seed directly so the built-in default does not dilute the first sample.
+			m_latency_seconds      = measured;
+			m_latency_sample_count = 1;
+		}
+		else if (std::abs(measured - m_latency_seconds) <= 0.020)
+		{
+			// Outlier gate: a wild sample must not yank the whole estimate.
+			m_latency_seconds = m_latency_seconds * 0.85 + measured * 0.15;
+			++m_latency_sample_count;
+		}
+		if (m_log)
+		{
+#ifndef NDEBUG
+			m_log->logf("slider: e2e calibrated bar=%d sample=%.1fms avg=%.1fms", m_pending_press_bar + 1, measured * 1000.0, m_latency_seconds * 1000.0);
+#endif
+		}
 	}
 
 	void slider::publish_overlay(const core::frame& f)
@@ -720,8 +725,8 @@ namespace cbr::activities
 
 			// Locked geometry scales with the locking frame only; the overlay origin
 			// coincides with the locking frame, so no screen offset is needed.
-			const double csx = m_lock_to_screen_x > 0.0 ? m_lock_to_screen_x : sx;
-			const double csy = m_lock_to_screen_y > 0.0 ? m_lock_to_screen_y : sy;
+			const double csx = m_lock.to_screen_x > 0.0 ? m_lock.to_screen_x : sx;
+			const double csy = m_lock.to_screen_y > 0.0 ? m_lock.to_screen_y : sy;
 
 #ifndef NDEBUG
 			if (m_log)
@@ -872,6 +877,16 @@ namespace cbr::activities
 		m_overlay->publish(std::move(primitives));
 	}
 
+	void slider::reset_geometry()
+	{
+		m_geometry_locked     = false;
+		m_has_tracking_region = false;
+		m_slots.clear();
+		m_history.clear();
+		m_active_index   = -1;
+		m_expected_index = 0;
+	}
+
 	bool slider::process_frame(const core::frame& f, bool& out_done)
 	{
 		out_done = false;
@@ -883,12 +898,7 @@ namespace cbr::activities
 			in_game = analyze_locked_geometry(f);
 			if (!in_game)
 			{
-				m_geometry_locked     = false;
-				m_has_tracking_region = false;
-				m_slots.clear();
-				m_history.clear();
-				m_active_index   = -1;
-				m_expected_index = 0;
+				reset_geometry();
 			}
 		}
 		if (!m_geometry_locked && !in_game)
@@ -902,12 +912,7 @@ namespace cbr::activities
 			m_yellow_miss_frames = 0; // any non-game frame breaks the in-game streak
 			if (m_miss_frames >= 3)
 			{
-				m_geometry_locked     = false;
-				m_has_tracking_region = false;
-				m_slots.clear();
-				m_history.clear();
-				m_active_index           = -1;
-				m_expected_index         = 0;
+				reset_geometry();
 				m_last_yellow_index      = -1;
 				m_finish_pending_after_8 = false;
 			}
@@ -985,8 +990,8 @@ namespace cbr::activities
 				    m_red.x,
 				    m_red.y,
 				    to_local_y(f, m_red.cy()),
-				    m_lock_screen_x,
-				    m_lock_screen_y,
+				    m_lock.screen_x,
+				    m_lock.screen_y,
 				    m_lock_frame_w,
 				    m_lock_frame_h,
 				    m_tracking_region.x,
@@ -1143,40 +1148,22 @@ namespace cbr::activities
 #endif
 
 		// E2e latency: wall time from Enter to seeing bar+1 in a fresh frame.
-		if (m_pending_press_bar >= 0 && !m_finish_pending_after_8 && active == m_pending_press_bar + 1)
+		if (m_pending_press_bar >= 0 && !m_finish_pending_after_8)
 		{
-			const auto sample_t   = m_last_capture_done;
-			const double measured = std::chrono::duration<double>(sample_t - m_press_started_at).count();
-			const bool usable     = measured > 0.0 && measured <= 0.500;
-			if (usable)
+			if (active == m_pending_press_bar + 1)
 			{
-				if (m_latency_sample_count == 0)
+				const auto sample_t   = m_last_capture_done;
+				const double measured = std::chrono::duration<double>(sample_t - m_press_started_at).count();
+				if (measured > 0.0 && measured <= 0.500)
 				{
-					// Seed directly so the built-in default does not dilute the first sample.
-					m_latency_seconds      = measured;
-					m_latency_sample_count = 1;
+					record_latency_sample(measured);
 				}
-				else if (std::abs(measured - m_latency_seconds) <= 0.020)
-				{
-					// Outlier gate: a wild sample must not yank the whole estimate.
-					m_latency_seconds = m_latency_seconds * 0.85 + measured * 0.15;
-					++m_latency_sample_count;
-				}
-				if (m_log)
-				{
-#ifndef NDEBUG
-					m_log->logf("slider: e2e calibrated bar=%d sample=%.1fms avg=%.1fms", m_pending_press_bar + 1, measured * 1000.0, m_latency_seconds * 1000.0);
-#endif
-				}
+				++m_press_hits;
+				m_pending_press_bar = -1;
 			}
-			++m_press_hits;
-			m_pending_press_bar = -1;
-		}
-		else if (m_pending_press_bar >= 0 && !m_finish_pending_after_8)
-		{
-			// Timeout (or the game finished): drop the pending calibration.
-			if (std::chrono::steady_clock::now() - m_press_started_at > std::chrono::milliseconds(650))
+			else if (std::chrono::steady_clock::now() - m_press_started_at > std::chrono::milliseconds(650))
 			{
+				// Timeout (or the game finished): drop the pending calibration.
 				++m_press_misses;
 				if (m_log)
 				{
@@ -1350,6 +1337,8 @@ namespace cbr::activities
 		}
 
 		int lag_frames = 0;
+		// Reused across iterations: the full-frame buffer keeps its capacity (up to ~8 MB).
+		core::frame f;
 		while (!m_runtime->stop_requested())
 		{
 			// Capture wall-clock gap drives lag detection (worker throughput, not game fps).
@@ -1377,7 +1366,6 @@ namespace cbr::activities
 			}
 
 			// Once locked, capture only the tracking sub-region - far cheaper.
-			core::frame f;
 			bool ok = false;
 			if (m_geometry_locked && m_has_tracking_region)
 			{

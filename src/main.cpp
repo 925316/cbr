@@ -10,6 +10,7 @@
 #include "core/runtime_control.hpp"
 #include "core/screen_capture.hpp"
 #include "core/session_runner.hpp"
+#include "core/win32.hpp"
 #include "overlay/window_manager.hpp"
 
 #include <crtdbg.h>
@@ -176,14 +177,14 @@ namespace cbr
 			return nullptr;
 		}
 
-		std::string format_run_elapsed(DWORD elapsed_ms)
+		std::string format_run_elapsed(std::uint64_t elapsed_ms)
 		{
 			char buffer[32]{};
 			std::snprintf(buffer, sizeof(buffer), "%.1fs", static_cast<double>(elapsed_ms) / 1000.0);
 			return buffer;
 		}
 
-		void apply_status_to_hud(overlay::window_manager& windows, const std::string& status, DWORD& run_start_tick, bool& timer_running)
+		void apply_status_to_hud(overlay::window_manager& windows, const std::string& status, std::uint64_t& run_start_tick, bool& timer_running)
 		{
 			if (status == "idle")
 			{
@@ -200,7 +201,7 @@ namespace cbr
 			}
 			if (status == "N/A")
 			{
-				run_start_tick = GetTickCount();
+				run_start_tick = core::monotonic_now_ms();
 				timer_running  = true;
 				windows.hud_window().set_status("N/A", "");
 				windows.hud_window().set_timer_text("0.0s");
@@ -253,35 +254,20 @@ namespace cbr
 		core::runtime_control runtime;
 		core::overlay_preferences preferences;
 
-		core::activity_context slider_context;
-		slider_context.capture     = &capture;
-		slider_context.runtime     = &runtime;
-		slider_context.preferences = &preferences;
-		slider_context.log         = &logger;
-		slider_context.sink        = &dispatcher;
-		slider_context.overlay     = &overlay_store;
-		slider_context.input       = &input;
-		registry.add<activities::slider>(slider_context);
-
-		core::activity_context flashing_context;
-		flashing_context.capture     = &capture;
-		flashing_context.runtime     = &runtime;
-		flashing_context.preferences = &preferences;
-		flashing_context.log         = &logger;
-		flashing_context.sink        = &dispatcher;
-		flashing_context.overlay     = &overlay_store;
-		flashing_context.input       = &input;
-		registry.add<activities::flashing>(flashing_context);
-
-		core::activity_context choose_context;
-		choose_context.capture     = &capture;
-		choose_context.runtime     = &runtime;
-		choose_context.preferences = &preferences;
-		choose_context.log         = &logger;
-		choose_context.sink        = &dispatcher;
-		choose_context.overlay     = &overlay_store;
-		choose_context.input       = &input;
-		registry.add<activities::choose_fingerprint>(choose_context);
+		auto make_context = [&] {
+			core::activity_context ctx;
+			ctx.capture     = &capture;
+			ctx.runtime     = &runtime;
+			ctx.preferences = &preferences;
+			ctx.log         = &logger;
+			ctx.sink        = &dispatcher;
+			ctx.overlay     = &overlay_store;
+			ctx.input       = &input;
+			return ctx;
+		};
+		registry.add<activities::slider>(make_context());
+		registry.add<activities::flashing>(make_context());
+		registry.add<activities::choose_fingerprint>(make_context());
 
 		core::session_runner runner(capture, registry, runtime, dispatcher, &logger);
 
@@ -301,12 +287,12 @@ namespace cbr
 			}
 		});
 
-		DWORD run_start_tick = 0;
-		bool timer_running   = false;
+		std::uint64_t run_start_tick = 0;
+		bool timer_running          = false;
 
 		MSG message{};
-		bool done       = false;
-		DWORD last_poll = GetTickCount();
+		bool done               = false;
+		std::uint64_t last_poll = core::monotonic_now_ms();
 		while (!done)
 		{
 			while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
@@ -347,7 +333,7 @@ namespace cbr
 				break;
 			}
 
-			const DWORD now = GetTickCount();
+			const std::uint64_t now = core::monotonic_now_ms();
 			if (now - last_poll >= poll_interval_ms)
 			{
 				last_poll = now;
@@ -359,7 +345,7 @@ namespace cbr
 
 			if (timer_running)
 			{
-				windows.hud_window().set_timer_text(format_run_elapsed(GetTickCount() - run_start_tick));
+				windows.hud_window().set_timer_text(format_run_elapsed(core::monotonic_now_ms() - run_start_tick));
 			}
 
 			windows.sync_overlay_to_game_window();

@@ -8,7 +8,6 @@ namespace cbr::core
 	{
 	public:
 		bool overlay_enabled() const;
-		void set_overlay_enabled(bool enabled);
 
 	private:
 		std::atomic<bool> m_overlay_enabled{true};

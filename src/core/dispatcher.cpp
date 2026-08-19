@@ -64,8 +64,4 @@ namespace cbr::core
 		return text;
 	}
 
-	bool dispatcher::has_status() const
-	{
-		return !m_status.empty() || !m_behavior.empty();
 	}
-}
