@@ -3,6 +3,7 @@
 #include "activities/flashing.hpp"
 #include "activities/slider.hpp"
 #include "core/activity_registry.hpp"
+#include "core/crash_handler.hpp"
 #include "core/dispatcher.hpp"
 #include "core/logger.hpp"
 #include "core/overlay_preferences.hpp"
@@ -11,324 +12,98 @@
 #include "core/screen_capture.hpp"
 #include "core/session_runner.hpp"
 #include "core/win32.hpp"
+#include "overlay/d3d11_device.hpp"
 #include "overlay/window_manager.hpp"
 
-#include <crtdbg.h>
-#include <cstdio>
-#include <cstdlib>
-#include <d3d11.h>
-#include <dbghelp.h>
-#include <exception>
-#include <mutex>
-#include <string>
-#include <windows.h>
+#include "common.hpp"
 
 namespace cbr
 {
-	namespace
-	{
-		std::FILE* g_crash_log   = nullptr;
-		std::mutex g_crash_mutex;
-
-		void crash_write_stack(const char* reason)
-		{
-			std::lock_guard<std::mutex> lock(g_crash_mutex);
-			if (!g_crash_log)
-			{
-				// Created lazily on the first actual crash so normal runs leave no
-				// empty log file behind (Debug and Release alike).
-				g_crash_log = std::fopen("cbr_crash.log", "w");
-			}
-			std::FILE* file = g_crash_log;
-			if (!file)
-			{
-				return;
-			}
-			std::fprintf(file, "=== crash captured: %s ===\n", reason ? reason : "(unknown)");
-			std::fflush(file);
-
-			void* frames[48]   = {};
-			const USHORT count = CaptureStackBackTrace(1, 48, frames, nullptr);
-
-			HMODULE dbghelp = LoadLibraryA("dbghelp.dll");
-			if (dbghelp)
-			{
-				using sym_initialize_t = BOOL(WINAPI*)(HANDLE, PCSTR, BOOL);
-				using sym_from_addr_t  = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD64, PSYMBOL_INFO);
-				using sym_get_line_t   = BOOL(WINAPI*)(HANDLE, DWORD64, PDWORD, PIMAGEHLP_LINE64);
-				using sym_cleanup_t    = BOOL(WINAPI*)(HANDLE);
-				const auto sym_initialize = reinterpret_cast<sym_initialize_t>(GetProcAddress(dbghelp, "SymInitialize"));
-				const auto sym_from_addr = reinterpret_cast<sym_from_addr_t>(GetProcAddress(dbghelp, "SymFromAddr"));
-				const auto sym_get_line = reinterpret_cast<sym_get_line_t>(GetProcAddress(dbghelp, "SymGetLineFromAddr64"));
-				const auto sym_cleanup = reinterpret_cast<sym_cleanup_t>(GetProcAddress(dbghelp, "SymCleanup"));
-				if (sym_initialize)
-				{
-					sym_initialize(GetCurrentProcess(), nullptr, TRUE);
-				}
-				for (USHORT i = 0; i < count; ++i)
-				{
-					const DWORD64 address                         = reinterpret_cast<DWORD64>(frames[i]);
-					char symbol_buffer[sizeof(SYMBOL_INFO) + 256] = {};
-					auto* symbol                                  = reinterpret_cast<PSYMBOL_INFO>(symbol_buffer);
-					symbol->SizeOfStruct                          = sizeof(SYMBOL_INFO);
-					symbol->MaxNameLen                            = 256;
-					DWORD64 displacement                          = 0;
-					if (sym_from_addr && sym_from_addr(GetCurrentProcess(), address, &displacement, symbol))
-					{
-						IMAGEHLP_LINE64 line{};
-						line.SizeOfStruct       = sizeof(line);
-						DWORD line_displacement = 0;
-						if (sym_get_line && sym_get_line(GetCurrentProcess(), address, &line_displacement, &line))
-						{
-							std::fprintf(file, "  #%u %s at %s:%lu +0x%llX\n", i, symbol->Name, line.FileName, line.LineNumber, displacement);
-						}
-						else
-						{
-							std::fprintf(file, "  #%u %s +0x%llX\n", i, symbol->Name, displacement);
-						}
-					}
-					else
-					{
-						std::fprintf(file, "  #%u 0x%llX\n", i, address);
-					}
-					std::fflush(file);
-				}
-				if (sym_cleanup)
-				{
-					sym_cleanup(GetCurrentProcess());
-				}
-				FreeLibrary(dbghelp);
-			}
-			else
-			{
-				for (USHORT i = 0; i < count; ++i)
-				{
-					std::fprintf(file, "  #%u 0x%llX\n", i, reinterpret_cast<DWORD64>(frames[i]));
-				}
-			}
-			std::fflush(file);
-		}
-
-		int __cdecl crash_crt_report_hook(int report_type, char* message, int* /*return_value*/)
-		{
-			if (report_type == _CRT_ASSERT)
-			{
-				crash_write_stack(message);
-				std::abort();
-			}
-			return FALSE;
-		}
-
-		void cleanup_previous_dumps()
-		{
-			wchar_t exe_path[MAX_PATH] = {};
-			GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
-			std::wstring dir(exe_path);
-			const auto slash = dir.find_last_of(L"\\/");
-			if (slash != std::wstring::npos)
-			{
-				dir.resize(slash + 1);
-			}
-			WIN32_FIND_DATAW fd{};
-			HANDLE h = FindFirstFileW((dir + L"*_dbg_*.bmp").c_str(), &fd);
-			if (h == INVALID_HANDLE_VALUE)
-			{
-				return;
-			}
-			do
-			{
-				DeleteFileW((dir + fd.cFileName).c_str());
-			} while (FindNextFileW(h, &fd));
-			FindClose(h);
-		}
-
-		LONG WINAPI crash_seh_filter(EXCEPTION_POINTERS* /*info*/)
-		{
-			crash_write_stack("unhandled exception");
-			return EXCEPTION_CONTINUE_SEARCH;
-		}
-
-		void crash_terminate_handler()
-		{
-			crash_write_stack("std::terminate");
-			std::abort();
-		}
-
-		constexpr UINT poll_interval_ms = 100;
-
-		ID3D11Device* create_d3d11_device()
-		{
-			ID3D11Device* device             = nullptr;
-			UINT flags                       = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
-			const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
-			for (const D3D_FEATURE_LEVEL level : levels)
-			{
-				if (SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, flags, &level, 1, D3D11_SDK_VERSION, &device, nullptr, nullptr)))
-				{
-					return device;
-				}
-			}
-			for (const D3D_FEATURE_LEVEL level : levels)
-			{
-				if (SUCCEEDED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, flags, &level, 1, D3D11_SDK_VERSION, &device, nullptr, nullptr)))
-				{
-					return device;
-				}
-			}
-			return nullptr;
-		}
-
-		std::string format_run_elapsed(std::uint64_t elapsed_ms)
-		{
-			char buffer[32]{};
-			std::snprintf(buffer, sizeof(buffer), "%.1fs", static_cast<double>(elapsed_ms) / 1000.0);
-			return buffer;
-		}
-
-		void apply_status_to_hud(overlay::window_manager& windows, const std::string& status, std::uint64_t& run_start_tick, bool& timer_running)
-		{
-			if (status == "idle")
-			{
-				if (windows.hud_window().has_category())
-				{
-					windows.hud_window().set_finished();
-				}
-				else
-				{
-					windows.hud_window().clear_running_state();
-				}
-				timer_running = false;
-				return;
-			}
-			if (status == "N/A")
-			{
-				run_start_tick = core::monotonic_now_ms();
-				timer_running  = true;
-				windows.hud_window().set_status("N/A", "");
-				windows.hud_window().set_timer_text("0.0s");
-				return;
-			}
-			windows.hud_window().set_status(status, "");
-			timer_running = true;
-		}
-	} // namespace
-
 	int run_application()
 	{
-		_CrtSetReportHook2(_CRT_RPTHOOK_INSTALL, crash_crt_report_hook);
-		SetUnhandledExceptionFilter(crash_seh_filter);
-		std::set_terminate(crash_terminate_handler);
+		crash::install();
 
 		if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
 		{
 			SetProcessDPIAware(); // fallback for older builds
 		}
+		crash::cleanup_debug_dumps();
 
-		cleanup_previous_dumps();
+		auto logger_instance = std::make_unique<core::logger>();
+		logger_instance->log("cbr starting");
 
-		core::logger logger;
-		logger.log("cbr starting");
-
-		ID3D11Device* device = create_d3d11_device();
+		auto device = overlay::create_d3d11_device();
 		if (!device)
 		{
-			logger.log("D3D11 device creation failed");
+			logger_instance->log("D3D11 device creation failed");
 			return 1;
 		}
+		logger_instance->log("D3D11 device created");
 
-		core::screen_capture capture;
-		core::dispatcher dispatcher;
-		dispatcher.set_ui_thread_id(GetCurrentThreadId());
-		core::input_simulator input;
-		core::overlay_state_store overlay_store;
+		auto capture_instance    = std::make_unique<core::screen_capture>();
+		auto dispatcher_instance = std::make_unique<core::dispatcher>();
+		dispatcher_instance->set_ui_thread_id(GetCurrentThreadId());
+		auto input_instance         = std::make_unique<core::input_simulator>();
+		auto overlay_store_instance = std::make_unique<core::overlay_state_store>();
 
-		overlay::window_manager windows(device, dispatcher, &overlay_store, &logger);
-		if (!windows.create_all(GetModuleHandle(nullptr)))
+		auto windows_instance = std::make_unique<overlay::window_manager>(device.get(),
+		    *dispatcher_instance,
+		    overlay_store_instance.get(),
+		    logger_instance.get());
+		if (!windows_instance->create_all(GetModuleHandle(nullptr)))
 		{
-			logger.log("window creation failed");
-			device->Release();
+			logger_instance->log("window creation failed");
 			return 1;
 		}
+		logger_instance->log("windows created");
 
-		core::activity_registry registry;
-		core::runtime_control runtime;
-		core::overlay_preferences preferences;
+		auto registry_instance    = std::make_unique<core::activity_registry>();
+		auto runtime_instance     = std::make_unique<core::runtime_control>();
+		auto preferences_instance = std::make_unique<core::overlay_preferences>();
 
 		auto make_context = [&] {
 			core::activity_context ctx;
-			ctx.capture     = &capture;
-			ctx.runtime     = &runtime;
-			ctx.preferences = &preferences;
-			ctx.log         = &logger;
-			ctx.sink        = &dispatcher;
-			ctx.overlay     = &overlay_store;
-			ctx.input       = &input;
+			ctx.capture     = capture_instance.get();
+			ctx.runtime     = runtime_instance.get();
+			ctx.preferences = preferences_instance.get();
+			ctx.log         = logger_instance.get();
+			ctx.sink        = dispatcher_instance.get();
+			ctx.overlay     = overlay_store_instance.get();
+			ctx.input       = input_instance.get();
 			return ctx;
 		};
-		registry.add<activities::slider>(make_context());
-		registry.add<activities::flashing>(make_context());
-		registry.add<activities::choose_fingerprint>(make_context());
+		registry_instance->add<activities::slider>(make_context());
+		registry_instance->add<activities::flashing>(make_context());
+		registry_instance->add<activities::choose_fingerprint>(make_context());
+		logger_instance->log("activities registered");
 
-		core::session_runner runner(capture, registry, runtime, dispatcher, &logger);
+		auto runner_instance = std::make_unique<core::session_runner>(*capture_instance,
+		    *registry_instance,
+		    *runtime_instance,
+		    *dispatcher_instance,
+		    logger_instance.get());
 
-		if (!windows.hotkeys().apply())
+		if (!windows_instance->hotkeys().apply())
 		{
-			logger.log("hotkey registration failed");
+			logger_instance->log("hotkey registration failed");
 		}
-
-		windows.set_hotkey_callback([&runner] {
-			if (runner.running())
+		windows_instance->set_hotkey_callback([&runner_instance] {
+			if (runner_instance->running())
 			{
-				runner.request_stop();
+				runner_instance->request_stop();
 			}
 			else
 			{
-				runner.start();
+				runner_instance->start();
 			}
 		});
 
-		std::uint64_t run_start_tick = 0;
-		bool timer_running           = false;
-
-		MSG message{};
-		bool done               = false;
-		std::uint64_t last_poll = core::monotonic_now_ms();
-		while (!done)
+		constexpr UINT poll_interval_ms = 100;
+		std::uint64_t last_poll         = core::monotonic_now_ms();
+		bool running                    = true;
+		while (running)
 		{
-			while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
-			{
-				if (message.message == WM_QUIT)
-				{
-					done = true;
-					break;
-				}
-				if (message.message == WM_HOTKEY && message.wParam == overlay::g_hotkey_id)
-				{
-					if (windows.hotkeys().try_acquire_press())
-					{
-						windows.notify_hotkey();
-					}
-					continue;
-				}
-				if (message.message == core::dispatcher::status_message)
-				{
-					windows.handle_status_message(message.wParam, message.lParam);
-					const std::string status = dispatcher.take_status();
-					if (!status.empty())
-					{
-						apply_status_to_hud(windows, status, run_start_tick, timer_running);
-					}
-					const std::string behavior = dispatcher.take_behavior();
-					if (!behavior.empty())
-					{
-						windows.hud_window().set_behavior(behavior);
-					}
-					continue;
-				}
-				TranslateMessage(&message);
-				DispatchMessageW(&message);
-			}
-			if (done)
+			if (!windows_instance->pump_messages())
 			{
 				break;
 			}
@@ -337,27 +112,30 @@ namespace cbr
 			if (now - last_poll >= poll_interval_ms)
 			{
 				last_poll = now;
-				if (windows.poll_hotkey_edge())
+				if (windows_instance->poll_hotkey_edge())
 				{
-					windows.notify_hotkey();
+					windows_instance->notify_hotkey();
 				}
 			}
 
-			if (timer_running)
-			{
-				windows.hud_window().set_timer_text(format_run_elapsed(core::monotonic_now_ms() - run_start_tick));
-			}
+			windows_instance->tick_run_timer();
 
-			windows.sync_overlay_to_game_window();
-			windows.overlay().draw_frame(); // transparent frame keeps the overlay click-through
-			windows.hud_window().draw_frame();
+			windows_instance->sync_overlay_to_game_window();
+			windows_instance->overlay().draw_frame(); // transparent frame keeps the overlay click-through
+			windows_instance->hud_window().draw_frame();
 			Sleep(1); // vsync already limits the pace; avoid busy-waiting
 		}
 
-		runner.stop_and_join();
-		windows.destroy_all();
-		device->Release();
-		logger.log("cbr exited");
+		// Teardown in reverse order of setup; unique_ptr destructors run the
+		// matching stop/destroy calls. Windows goes before the runner so the
+		// hotkey callback can never outlive the runner it captures.
+		runner_instance->stop_and_join();
+		windows_instance.reset();
+		logger_instance->log("windows destroyed");
+		runner_instance.reset();
+		registry_instance.reset();
+		device.reset();
+		logger_instance->log("cbr exited");
 		return 0;
 	}
 } // namespace cbr

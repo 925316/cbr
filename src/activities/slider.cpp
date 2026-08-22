@@ -11,17 +11,11 @@
 #include "core/runtime_control.hpp"
 #include "core/screen_capture.hpp"
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstring>
+#include "common.hpp"
 #include <imgui.h>
-#include <limits>
-#include <string>
+
+#include <chrono>
 #include <thread>
-#include <utility>
-#include <windows.h>
 
 namespace cbr::activities
 {

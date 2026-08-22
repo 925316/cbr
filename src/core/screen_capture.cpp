@@ -2,12 +2,9 @@
 
 #include "core/win32.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <cstdint>
-#include <cstring>
+#include "common.hpp"
+
 #include <tlhelp32.h>
-#include <windows.h>
 
 namespace cbr::core
 {

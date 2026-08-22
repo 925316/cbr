@@ -9,20 +9,10 @@
 #include "core/runtime_control.hpp"
 #include "core/screen_capture.hpp"
 
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <cstdint>
-#include <cstring>
-#include <functional>
-#include <future>
+#include "common.hpp"
 #include <imgui.h>
-#include <limits>
-#include <numeric>
-#include <string>
-#include <utility>
-#include <vector>
-#include <windows.h>
+
+#include <chrono>
 
 namespace cbr::activities
 {

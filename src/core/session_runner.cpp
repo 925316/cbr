@@ -7,9 +7,10 @@
 #include "core/screen_capture.hpp"
 #include "core/win32.hpp"
 
+#include "common.hpp"
+
 #include <mmsystem.h>
-#include <string>
-#include <windows.h>
+
 namespace cbr::core
 {
 	namespace

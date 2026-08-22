@@ -6,6 +6,7 @@
 
 #include <d3d11.h>
 #include <functional>
+#include <string>
 #include <windows.h>
 
 namespace cbr::core
@@ -50,6 +51,17 @@ namespace cbr::overlay
 		// Call when WM_APP+1 arrives on the UI thread queue.
 		void handle_status_message(WPARAM wparam, LPARAM lparam);
 
+		// Feed a dispatcher status string ("idle"/"N/A"/category) to the HUD and
+		// maintain the run-timer state.
+		void apply_status(const std::string& status);
+
+		// Refresh the elapsed-time text while a run is active; call every frame.
+		void tick_run_timer();
+
+		// Pump and dispatch every pending UI message. Returns false once WM_QUIT
+		// arrives and the caller should stop looping.
+		bool pump_messages();
+
 		// Returns true on a rising edge; call every frame.
 		bool poll_hotkey_edge();
 
@@ -67,5 +79,8 @@ namespace cbr::overlay
 
 		RECT m_last_game_rect{};
 		bool m_has_game_rect = false;
+
+		std::uint64_t m_run_start_tick = 0;
+		bool m_timer_running           = false;
 	};
 }

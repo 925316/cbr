@@ -63,6 +63,10 @@ source_group(TREE ${SRC_DIR} PREFIX "src" FILES ${SRC_MAIN})
 
 target_include_directories(${PROJECT_NAME} PRIVATE "${SRC_DIR}")
 
+# Precompiled header: windows.h first for every TU, one shared compile pass
+# for the common system/stdlib includes.
+target_precompile_headers(${PROJECT_NAME} PRIVATE "${SRC_DIR}/common.hpp")
+
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     UNICODE
     _UNICODE

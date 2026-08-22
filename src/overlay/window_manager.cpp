@@ -4,6 +4,8 @@
 #include "core/logger.hpp"
 #include "core/win32.hpp"
 
+#include "common.hpp"
+
 #include <tlhelp32.h>
 
 namespace cbr::overlay
@@ -186,6 +188,83 @@ namespace cbr::overlay
 	void window_manager::handle_status_message(WPARAM wparam, LPARAM lparam)
 	{
 		m_dispatcher.handle_status_message(wparam, lparam);
+	}
+
+	void window_manager::apply_status(const std::string& status)
+	{
+		if (status == "idle")
+		{
+			if (m_hud.has_category())
+			{
+				m_hud.set_finished();
+			}
+			else
+			{
+				m_hud.clear_running_state();
+			}
+			m_timer_running = false;
+			return;
+		}
+		if (status == "N/A")
+		{
+			m_run_start_tick = core::monotonic_now_ms();
+			m_timer_running  = true;
+			m_hud.set_status("N/A", "");
+			m_hud.set_timer_text("0.0s");
+			return;
+		}
+		m_hud.set_status(status, "");
+		m_timer_running = true;
+	}
+
+	void window_manager::tick_run_timer()
+	{
+		if (!m_timer_running)
+		{
+			return;
+		}
+		const double seconds      = static_cast<double>(core::monotonic_now_ms() - m_run_start_tick) / 1000.0;
+		char buffer[32]{};
+		std::snprintf(buffer, sizeof(buffer), "%.1fs", seconds);
+		m_hud.set_timer_text(buffer);
+	}
+
+	bool window_manager::pump_messages()
+	{
+		MSG message{};
+		while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+		{
+			if (message.message == WM_QUIT)
+			{
+				return false;
+			}
+			if (message.message == WM_HOTKEY && message.wParam == g_hotkey_id)
+			{
+				if (m_hotkey.try_acquire_press())
+				{
+					notify_hotkey();
+				}
+				continue;
+			}
+			if (message.message == core::dispatcher::status_message)
+			{
+				handle_status_message(message.wParam, message.lParam);
+				const std::string status = m_dispatcher.take_status();
+				if (!status.empty())
+				{
+					apply_status(status);
+				}
+				const std::string behavior = m_dispatcher.take_behavior();
+				if (!behavior.empty())
+				{
+					m_hud.set_behavior(behavior);
+				}
+				continue;
+			}
+			TranslateMessage(&message);
+			DispatchMessageW(&message);
+		}
+		return true;
 	}
 
 	bool window_manager::poll_hotkey_edge()

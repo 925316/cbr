@@ -1,10 +1,10 @@
 #include "core/logger.hpp"
 
+#include "common.hpp"
+
 #ifndef NDEBUG
 	#include <cstdarg>
-	#include <cstdio>
 	#include <mutex>
-	#include <windows.h>
 #endif
 
 namespace cbr::core

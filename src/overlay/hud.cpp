@@ -3,7 +3,8 @@
 #include "core/logger.hpp"
 #include "overlay/hotkey.hpp"
 
-#include <algorithm>
+#include "common.hpp"
+
 #include <imgui_internal.h>
 
 namespace cbr::overlay
