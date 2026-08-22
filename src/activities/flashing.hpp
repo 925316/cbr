@@ -103,8 +103,8 @@ namespace cbr::activities
 		common::rect m_roi{430, 285, 680, 540}; // frame coords
 		common::rect m_decoded{};               // lock coords
 		common::rect m_level_focus{};           // lock coords
-		bool m_level_focus_hit    = false;
-		double m_analysis_scale   = 1.0;
+		bool m_level_focus_hit  = false;
+		double m_analysis_scale = 1.0;
 		common::lock_space m_lock{};
 
 		int m_frame_count       = 0;

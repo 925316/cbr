@@ -1,4 +1,5 @@
 #include "core/screen_capture.hpp"
+
 #include "core/win32.hpp"
 
 #include <algorithm>

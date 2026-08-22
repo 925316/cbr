@@ -31,7 +31,10 @@ namespace cbr::overlay
 		m_device->GetImmediateContext(&m_context); // returns void; cannot fail
 		if (!create_swap_chain(width, height))
 		{
-			if (m_logger) m_logger->logf("renderer: swap chain creation failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: swap chain creation failed");
+			}
 			// No imgui context exists yet; shutdown() only unwinds the device context acquired above.
 			shutdown();
 			return false;
@@ -45,14 +48,20 @@ namespace cbr::overlay
 		m_status_font = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consolab.ttf", 18.0f);
 		if (!m_status_font)
 		{
-			if (m_logger) m_logger->logf("renderer: consolab.ttf 18px failed to load; falling back to the imgui default font");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: consolab.ttf 18px failed to load; falling back to the imgui default font");
+			}
 			m_status_font = io.Fonts->AddFontDefault();
 		}
 
 		m_timer_font = io.Fonts->AddFontFromFileTTF("C:\\Windows\\Fonts\\consolab.ttf", 32.0f);
 		if (!m_timer_font)
 		{
-			if (m_logger) m_logger->logf("renderer: consolab.ttf 32px failed to load; reusing the status font");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: consolab.ttf 32px failed to load; reusing the status font");
+			}
 			m_timer_font = m_status_font;
 		}
 
@@ -60,21 +69,30 @@ namespace cbr::overlay
 		// of silently surfacing later as blank text.
 		if (!io.Fonts->Build())
 		{
-			if (m_logger) m_logger->logf("renderer: font atlas build failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: font atlas build failed");
+			}
 		}
 		const size_t status_glyphs = m_status_font ? m_status_font->Glyphs.size() : 0;
 		const size_t timer_glyphs  = m_timer_font && m_timer_font != m_status_font ? m_timer_font->Glyphs.size() : 0;
-		if (m_logger) m_logger->logf("renderer: fonts=%zu configs=%zu atlas=%dx%d glyphs=(%zu,%zu)",
-		    io.Fonts->Fonts.size(),
-		    io.Fonts->ConfigData.Size,
-		    io.Fonts->TexWidth,
-		    io.Fonts->TexHeight,
-		    status_glyphs,
-		    timer_glyphs);
+		if (m_logger)
+		{
+			m_logger->logf("renderer: fonts=%zu configs=%zu atlas=%dx%d glyphs=(%zu,%zu)",
+			    io.Fonts->Fonts.size(),
+			    io.Fonts->ConfigData.Size,
+			    io.Fonts->TexWidth,
+			    io.Fonts->TexHeight,
+			    status_glyphs,
+			    timer_glyphs);
+		}
 
 		if (!ImGui_ImplWin32_Init(hwnd) || !ImGui_ImplDX11_Init(m_device, m_context))
 		{
-			if (m_logger) m_logger->logf("renderer: imgui backend init failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: imgui backend init failed");
+			}
 			shutdown();
 			return false;
 		}
@@ -86,20 +104,29 @@ namespace cbr::overlay
 		IDXGIDevice* dxgi_device = nullptr;
 		if (FAILED(m_device->QueryInterface(IID_PPV_ARGS(&dxgi_device))))
 		{
-			if (m_logger) m_logger->logf("renderer: QueryInterface(IDXGIDevice) failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: QueryInterface(IDXGIDevice) failed");
+			}
 			return false;
 		}
 		IDXGIAdapter* adapter = nullptr;
 		if (FAILED(dxgi_device->GetAdapter(&adapter)))
 		{
-			if (m_logger) m_logger->logf("renderer: GetAdapter failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: GetAdapter failed");
+			}
 			dxgi_device->Release();
 			return false;
 		}
 		IDXGIFactory2* factory = nullptr;
 		if (FAILED(adapter->GetParent(IID_PPV_ARGS(&factory))))
 		{
-			if (m_logger) m_logger->logf("renderer: GetParent(IDXGIFactory2) failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: GetParent(IDXGIFactory2) failed");
+			}
 			adapter->Release();
 			dxgi_device->Release();
 			return false;
@@ -125,7 +152,10 @@ namespace cbr::overlay
 		factory->Release();
 		if (FAILED(hr))
 		{
-			if (m_logger) m_logger->logf("renderer: CreateSwapChainForComposition failed hr=0x%08X", static_cast<unsigned>(hr));
+			if (m_logger)
+			{
+				m_logger->logf("renderer: CreateSwapChainForComposition failed hr=0x%08X", static_cast<unsigned>(hr));
+			}
 			dxgi_device->Release();
 			return false;
 		}
@@ -134,7 +164,10 @@ namespace cbr::overlay
 		// visual; this is the only path that keeps per-pixel alpha.
 		if (FAILED(DCompositionCreateDevice(dxgi_device, IID_PPV_ARGS(&m_dcomp))))
 		{
-			if (m_logger) m_logger->logf("renderer: DCompositionCreateDevice failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: DCompositionCreateDevice failed");
+			}
 			dxgi_device->Release();
 			// m_swap_chain was created above: every failure from here on
 			// unwinds all members acquired so far via release_swap_chain().
@@ -145,31 +178,46 @@ namespace cbr::overlay
 
 		if (FAILED(m_dcomp->CreateTargetForHwnd(m_hwnd, TRUE, &m_dcomp_tgt)))
 		{
-			if (m_logger) m_logger->logf("renderer: CreateTargetForHwnd failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: CreateTargetForHwnd failed");
+			}
 			release_swap_chain();
 			return false;
 		}
 		if (FAILED(m_dcomp->CreateVisual(&m_dcomp_vis)))
 		{
-			if (m_logger) m_logger->logf("renderer: CreateVisual failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: CreateVisual failed");
+			}
 			release_swap_chain();
 			return false;
 		}
 		if (FAILED(m_dcomp_vis->SetContent(m_swap_chain)))
 		{
-			if (m_logger) m_logger->logf("renderer: visual SetContent failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: visual SetContent failed");
+			}
 			release_swap_chain();
 			return false;
 		}
 		if (FAILED(m_dcomp_tgt->SetRoot(m_dcomp_vis)))
 		{
-			if (m_logger) m_logger->logf("renderer: target SetRoot failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: target SetRoot failed");
+			}
 			release_swap_chain();
 			return false;
 		}
 		if (FAILED(m_dcomp->Commit()))
 		{
-			if (m_logger) m_logger->logf("renderer: dcomp Commit failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: dcomp Commit failed");
+			}
 			release_swap_chain();
 			return false;
 		}
@@ -177,7 +225,10 @@ namespace cbr::overlay
 		ID3D11Texture2D* back_buffer = nullptr;
 		if (FAILED(m_swap_chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer))))
 		{
-			if (m_logger) m_logger->logf("renderer: GetBuffer failed");
+			if (m_logger)
+			{
+				m_logger->logf("renderer: GetBuffer failed");
+			}
 			release_swap_chain();
 			return false;
 		}
@@ -185,7 +236,10 @@ namespace cbr::overlay
 		back_buffer->Release();
 		if (FAILED(hr))
 		{
-			if (m_logger) m_logger->logf("renderer: CreateRenderTargetView failed hr=0x%08X", static_cast<unsigned>(hr));
+			if (m_logger)
+			{
+				m_logger->logf("renderer: CreateRenderTargetView failed hr=0x%08X", static_cast<unsigned>(hr));
+			}
 			release_swap_chain();
 			return false;
 		}
@@ -277,7 +331,10 @@ namespace cbr::overlay
 		// On failure the old buffers stay valid; rebuild the RTV against them so render() keeps presenting.
 		if (FAILED(m_swap_chain->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height), DXGI_FORMAT_UNKNOWN, 0)))
 		{
-			if (m_logger) m_logger->logf("renderer: ResizeBuffers(%d,%d) failed", width, height);
+			if (m_logger)
+			{
+				m_logger->logf("renderer: ResizeBuffers(%d,%d) failed", width, height);
+			}
 			ID3D11Texture2D* back_buffer = nullptr;
 			if (SUCCEEDED(m_swap_chain->GetBuffer(0, IID_PPV_ARGS(&back_buffer))))
 			{

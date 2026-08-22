@@ -31,8 +31,7 @@ namespace cbr::common
 	inline bool is_white(std::uint32_t px, int min_brightness, int max_pairwise_diff)
 	{
 		const int r = r_of(px), g = g_of(px), b = b_of(px);
-		return r >= min_brightness && g >= min_brightness && b >= min_brightness &&
-		       std::abs(r - g) <= max_pairwise_diff && std::abs(r - b) <= max_pairwise_diff;
+		return r >= min_brightness && g >= min_brightness && b >= min_brightness && std::abs(r - g) <= max_pairwise_diff && std::abs(r - b) <= max_pairwise_diff;
 	}
 
 	inline bool is_level_line(std::uint32_t px)

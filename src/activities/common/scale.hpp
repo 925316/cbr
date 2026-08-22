@@ -8,8 +8,8 @@
 namespace cbr::common
 {
 	inline constexpr double baseline_screen_height_px = 1080.0;
-	inline constexpr double min_scale = 0.45;
-	inline constexpr double max_scale = 2.25;
+	inline constexpr double min_scale                 = 0.45;
+	inline constexpr double max_scale                 = 2.25;
 
 	inline double clamp_scale(double scale)
 	{

@@ -37,8 +37,8 @@ namespace cbr::common
 	// Converts between that fixed lock frame and any later capture frame (local).
 	struct lock_space
 	{
-		int screen_x    = 0;
-		int screen_y    = 0;
+		int screen_x       = 0;
+		int screen_y       = 0;
 		double to_screen_x = 1.0;
 		double to_screen_y = 1.0;
 

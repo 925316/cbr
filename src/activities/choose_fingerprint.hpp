@@ -32,12 +32,12 @@ namespace cbr::activities
 		static constexpr int submit_hold_ms               = 2000;
 		static constexpr int tap_hold_ms                  = 20;
 		static constexpr int tap_gap_ms                   = 30;
-		static constexpr int lost_exit_frames             = 15;
-		static constexpr int lost_exit_after_round_frames = 30;
+		static constexpr int lost_exit_frames             = 8;
+		static constexpr int lost_exit_after_round_frames = 15;
 		static constexpr int locating_scan_interval       = 10;
 		static constexpr int retry_submit_ms              = 600;
 		static constexpr int layout_check_interval_frames = 10;
-		static constexpr int answer_stable_frames         = 2;
+		static constexpr int answer_stable_frames         = 1;
 		static constexpr int success_confirm_frames       = 2;
 		static constexpr int success_error_red_pct        = 20;
 		static constexpr int cursor_stable_frames         = 2;
@@ -46,7 +46,7 @@ namespace cbr::activities
 		static constexpr int submit_total_timeout_ms      = 12000;
 		static constexpr int error_hold_wait_ms           = 2500;
 		static constexpr int error_retry_max              = 3;
-		static constexpr int settle_required_frames = 5; // kept under one animation-state duration so cyclic pages can still commit
+		static constexpr int settle_required_frames = 3; // kept under one animation-state duration so cyclic pages can still commit
 		static constexpr int low_conf_submit_frames = 6; // must fit inside one animation-state window together with settle
 		static constexpr double reference_height = 1080.0;
 
@@ -65,6 +65,43 @@ namespace cbr::activities
 			std::vector<std::uint8_t> data;
 		};
 
+		struct gray_patch
+		{
+			int w = 0;
+			int h = 0;
+			std::vector<std::uint8_t> data;
+		};
+
+		struct feature_map
+		{
+			int w = 0;
+			int h = 0;
+			std::vector<float> data;
+		};
+
+		struct gradient_set
+		{
+			feature_map gray; // raw gray
+			feature_map gx;   // horizontal gradient
+			feature_map gy;   // vertical gradient
+			feature_map mag;  // gradient magnitude
+			feature_map oc2;  // orientation field cos(2*theta), robust to lighting/contrast/rerender
+			feature_map os2;  // orientation field sin(2*theta)
+		};
+
+		struct zncc_match
+		{
+			double score  = -2.0; // top1 peak (fused score)
+			double second = -2.0; // second peak (sharpness)
+			double top5   = -2.0; // average of top5 peaks
+			double top10  = -2.0; // average of top10 peaks
+			double unique = 0.0;
+			int x         = 0;
+			int y         = 0;
+			int w         = 0;
+			int h         = 0;
+		};
+
 		// ---- visual detection ----
 		bool detect_activity(const core::frame& f, activity_layout& out);
 		bool detect_rois(const core::frame& f, const activity_layout& layout, common::rect& target, std::vector<common::rect>& boxes) const;
@@ -78,6 +115,11 @@ namespace cbr::activities
 		binary_mask downsample_mask(const binary_mask& src) const;
 		void trim_mask(binary_mask& mask) const;
 		double match_score(const binary_mask& target, const binary_mask& component, double scale, int* match_x = nullptr, int* match_y = nullptr, int* match_w = nullptr, int* match_h = nullptr, double* overlap_out = nullptr) const;
+		gray_patch grayscale_roi(const core::frame& f, const common::rect& r) const;
+		gray_patch downsample_gray_mean(const gray_patch& src, int divisor) const;
+		gray_patch resize_gray_nearest(const gray_patch& src, int w, int h) const;
+		gradient_set compute_gradients(const gray_patch& src) const;
+		zncc_match feature_zncc_best(const gradient_set& target, const gradient_set& tmpl, const double* weights, int feature_count) const;
 		bool answer_scores(const core::frame& f, const common::rect& target, const std::vector<common::rect>& boxes);
 		std::uint64_t fingerprint_hash(const core::frame& f, const common::rect& roi) const;
 		int hash_distance(std::uint64_t a, std::uint64_t b) const;

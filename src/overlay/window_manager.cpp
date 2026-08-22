@@ -97,13 +97,19 @@ namespace cbr::overlay
 	{
 		if (!m_hud.create(instance))
 		{
-			if (m_logger) m_logger->logf("window_manager: hud create failed");
+			if (m_logger)
+			{
+				m_logger->logf("window_manager: hud create failed");
+			}
 			destroy_all();
 			return false;
 		}
 		if (!m_overlay.create(instance, 640, 360))
 		{
-			if (m_logger) m_logger->logf("window_manager: overlay create failed");
+			if (m_logger)
+			{
+				m_logger->logf("window_manager: overlay create failed");
+			}
 			destroy_all();
 			return false;
 		}
@@ -155,13 +161,16 @@ namespace cbr::overlay
 		if (moved || resized)
 		{
 			const bool synced = m_overlay.sync_to_game_rect(game_rect);
-			if (m_logger) m_logger->logf("overlay sync: rect=(%d,%d,%d,%d) synced=%d visible=%d",
-			    game_rect.left,
-			    game_rect.top,
-			    game_rect.right,
-			    game_rect.bottom,
-			    synced ? 1 : 0,
-			    IsWindowVisible(m_overlay.hwnd()) ? 1 : 0);
+			if (m_logger)
+			{
+				m_logger->logf("overlay sync: rect=(%d,%d,%d,%d) synced=%d visible=%d",
+				    game_rect.left,
+				    game_rect.top,
+				    game_rect.right,
+				    game_rect.bottom,
+				    synced ? 1 : 0,
+				    IsWindowVisible(m_overlay.hwnd()) ? 1 : 0);
+			}
 		}
 		else
 		{

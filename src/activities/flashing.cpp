@@ -35,11 +35,11 @@ namespace cbr::activities
 		constexpr int submit_force_reset_ms    = 2500;
 		constexpr int verify_stall_retry_limit = 3;
 		// After a completed round a page loss means the minigame ended; uncompleted sessions get a time budget.
-		constexpr int lost_exit_initial_ms         = 2000;
-		constexpr int lost_exit_confirm_checks     = 3;
-		constexpr int tap_hold_ms                  = 20;
-		constexpr int tap_gap_ms                   = 30;
-		constexpr int timer_ms = 16;
+		constexpr int lost_exit_initial_ms     = 2000;
+		constexpr int lost_exit_confirm_checks = 3;
+		constexpr int tap_hold_ms              = 20;
+		constexpr int tap_gap_ms               = 30;
+		constexpr int timer_ms                 = 16;
 
 		bool has_bit(std::uint32_t pattern, int index)
 		{
@@ -873,14 +873,14 @@ namespace cbr::activities
 
 		if (detect_circles(f, roi_x, roi_y, cw, ch))
 		{
-			m_lock              = {f.screen_x, f.screen_y, f.to_screen_x, f.to_screen_y};
-			m_decoded           = decoded.rect;
-			const int pad       = scaled_px(24, scale);
-			m_roi.x            = std::max(0, roi_x - pad);
-			m_roi.y            = std::max(0, roi_y - pad);
-			m_roi.w            = std::min(f.width - m_roi.x, cw + pad * 2);
-			m_roi.h            = std::min(f.height - m_roi.y, ch + pad * 2);
-			m_circles_ready    = true;
+			m_lock          = {f.screen_x, f.screen_y, f.to_screen_x, f.to_screen_y};
+			m_decoded       = decoded.rect;
+			const int pad   = scaled_px(24, scale);
+			m_roi.x         = std::max(0, roi_x - pad);
+			m_roi.y         = std::max(0, roi_y - pad);
+			m_roi.w         = std::min(f.width - m_roi.x, cw + pad * 2);
+			m_roi.h         = std::min(f.height - m_roi.y, ch + pad * 2);
+			m_circles_ready = true;
 			if (m_sink)
 			{
 				m_sink->set_behavior("CL");
@@ -1321,7 +1321,7 @@ namespace cbr::activities
 	{
 		const auto now = std::chrono::steady_clock::now();
 		++m_frame_count;
-		const bool detect_blue = !m_target_ready;
+		const bool detect_blue    = !m_target_ready;
 		const bool interval_check = m_frame_count % activity_check_interval_frames == 0;
 
 		// Level checking and the activity-visibility check share one full-window

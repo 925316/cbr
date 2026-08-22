@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <future>
 #include <imgui.h>
 #include <limits>
 #include <numeric>
@@ -33,13 +34,12 @@ namespace cbr::activities
 		constexpr int min_region_area         = 1659;
 		constexpr double closing_kernel_ratio = 0.0028;
 		constexpr int downsample_divisor      = 4;
-		constexpr double match_scales[]       = {1.0, 1.15, 1.3, 1.45};
 		constexpr int sample_stride           = 2;
 		constexpr int integral_step           = 2;
 		// The slot's bright border frame would dominate NCC if binarized; inset
 		// the ROI so the mask captures only the fingerprint.
 		constexpr double slot_inset_fraction = 0.08;
-		constexpr double min_top1_score      = 0.45;
+		constexpr double min_top1_score      = 1.0;
 
 		struct region
 		{
@@ -929,6 +929,461 @@ namespace cbr::activities
 		mask = std::move(trimmed);
 	}
 
+	choose_fingerprint::gray_patch choose_fingerprint::grayscale_roi(const core::frame& f, const common::rect& r) const
+	{
+		gray_patch out;
+		const int left   = std::max(0, r.x);
+		const int top    = std::max(0, r.y);
+		const int right  = std::min(f.width, r.right());
+		const int bottom = std::min(f.height, r.bottom());
+		if (left >= right || top >= bottom)
+		{
+			return out;
+		}
+		out.w = right - left;
+		out.h = bottom - top;
+		out.data.resize(static_cast<size_t>(out.w) * out.h);
+		for (int y = top; y < bottom; ++y)
+		{
+			const std::uint32_t* row = &f.bgra[y * f.width + left];
+			std::uint8_t* dst        = &out.data[static_cast<size_t>(y - top) * out.w];
+			for (int x = 0; x < out.w; ++x)
+			{
+				dst[x] = static_cast<std::uint8_t>(common::gray_of(row[x]));
+			}
+		}
+		return out;
+	}
+
+	choose_fingerprint::gray_patch choose_fingerprint::downsample_gray_mean(const gray_patch& src, int divisor) const
+	{
+		gray_patch out;
+		if (src.w <= 0 || src.h <= 0 || divisor <= 1)
+		{
+			return src;
+		}
+		out.w = std::max(1, src.w / divisor);
+		out.h = std::max(1, src.h / divisor);
+		out.data.resize(static_cast<size_t>(out.w) * out.h);
+		for (int y = 0; y < out.h; ++y)
+		{
+			const int sy0     = y * src.h / out.h;
+			const int sy1     = (y + 1) * src.h / out.h;
+			std::uint8_t* dst = &out.data[static_cast<size_t>(y) * out.w];
+			for (int x = 0; x < out.w; ++x)
+			{
+				const int sx0 = x * src.w / out.w;
+				const int sx1 = (x + 1) * src.w / out.w;
+				int sum = 0, count = 0;
+				for (int sy = sy0; sy < sy1; ++sy)
+				{
+					const std::uint8_t* row = &src.data[static_cast<size_t>(sy) * src.w];
+					for (int sx = sx0; sx < sx1; ++sx)
+					{
+						sum += row[sx];
+						++count;
+					}
+				}
+				dst[x] = static_cast<std::uint8_t>(sum / std::max(1, count));
+			}
+		}
+		return out;
+	}
+
+	choose_fingerprint::gray_patch choose_fingerprint::resize_gray_nearest(const gray_patch& src, int w, int h) const
+	{
+		gray_patch out;
+		out.w = std::max(1, w);
+		out.h = std::max(1, h);
+		out.data.resize(static_cast<size_t>(out.w) * out.h);
+		if (src.w <= 0 || src.h <= 0)
+		{
+			return out;
+		}
+		for (int y = 0; y < out.h; ++y)
+		{
+			const int sy             = std::min(src.h - 1, y * src.h / out.h);
+			const std::uint8_t* srow = &src.data[static_cast<size_t>(sy) * src.w];
+			std::uint8_t* drow       = &out.data[static_cast<size_t>(y) * out.w];
+			for (int x = 0; x < out.w; ++x)
+			{
+				drow[x] = srow[std::min(src.w - 1, x * src.w / out.w)];
+			}
+		}
+		return out;
+	}
+
+	choose_fingerprint::gradient_set choose_fingerprint::compute_gradients(const gray_patch& src) const
+	{
+		// Mirrors the prototype's make_features on the (already downsampled) patch:
+		// gray, central-difference gx/gy, mag, and the orientation field oc2/os2
+		// (2x2 block average of cos(2θ)/sin(2θ) resized back to full size so every
+		// feature map has the same dimensions and can be fused).
+		gradient_set out;
+		const int w = src.w;
+		const int h = src.h;
+		auto alloc  = [&](int cw, int ch) {
+            feature_map m;
+            m.w = cw;
+            m.h = ch;
+            m.data.assign(static_cast<size_t>(cw) * ch, 0.0f);
+            return m;
+		};
+		out.gray = alloc(w, h);
+		out.gx   = alloc(w, h);
+		out.gy   = alloc(w, h);
+		out.mag  = alloc(w, h);
+		out.oc2  = alloc(w, h);
+		out.os2  = alloc(w, h);
+		std::vector<float> ang(static_cast<size_t>(w) * h, 0.0f);
+		for (int y = 0; y < h; ++y)
+		{
+			const std::uint8_t* row_m = &src.data[static_cast<size_t>(y) * w];
+			const std::uint8_t* row_u = &src.data[static_cast<size_t>(std::max(0, y - 1)) * w];
+			const std::uint8_t* row_d = &src.data[static_cast<size_t>(std::min(h - 1, y + 1)) * w];
+			float* gray_row           = &out.gray.data[static_cast<size_t>(y) * w];
+			float* gx_row             = &out.gx.data[static_cast<size_t>(y) * w];
+			float* gy_row             = &out.gy.data[static_cast<size_t>(y) * w];
+			float* mg_row             = &out.mag.data[static_cast<size_t>(y) * w];
+			float* ang_row            = &ang[static_cast<size_t>(y) * w];
+			for (int x = 0; x < w; ++x)
+			{
+				gray_row[x]     = static_cast<float>(row_m[x]);
+				const int xm    = std::max(0, x - 1);
+				const int xp    = std::min(w - 1, x + 1);
+				const float gxv = (static_cast<float>(row_m[xp]) - static_cast<float>(row_m[xm])) * 0.5f;
+				const float gyv = (static_cast<float>(row_d[x]) - static_cast<float>(row_u[x])) * 0.5f;
+				gx_row[x]       = gxv;
+				gy_row[x]       = gyv;
+				const float m   = std::sqrt(gxv * gxv + gyv * gyv);
+				mg_row[x]       = m;
+				ang_row[x]      = std::atan2(gyv, gxv);
+			}
+		}
+		// 2x2 block average of cos(2θ)/sin(2θ), then nearest-neighbor upscale back
+		// to (w, h), exactly like the prototype's blockavg + resize_nearest.
+		const int bw = std::max(1, w / 2);
+		const int bh = std::max(1, h / 2);
+		std::vector<float> c2b(static_cast<size_t>(bw) * bh, 0.0f);
+		std::vector<float> s2b(static_cast<size_t>(bw) * bh, 0.0f);
+		for (int by = 0; by < bh; ++by)
+		{
+			const int y0 = std::min(h, by * h / bh);
+			const int y1 = std::min(h, (by + 1) * h / bh);
+			for (int bx = 0; bx < bw; ++bx)
+			{
+				const int x0 = std::min(w, bx * w / bw);
+				const int x1 = std::min(w, (bx + 1) * w / bw);
+				float cs = 0.0f, ss = 0.0f;
+				int cnt = 0;
+				for (int y = y0; y < y1; ++y)
+				{
+					const float* arow = &ang[static_cast<size_t>(y) * w];
+					for (int x = x0; x < x1; ++x)
+					{
+						cs += std::cos(2.0f * arow[x]);
+						ss += std::sin(2.0f * arow[x]);
+						++cnt;
+					}
+				}
+				c2b[static_cast<size_t>(by) * bw + bx] = cs / std::max(1, cnt);
+				s2b[static_cast<size_t>(by) * bw + bx] = ss / std::max(1, cnt);
+			}
+		}
+		for (int y = 0; y < h; ++y)
+		{
+			const int sy       = std::min(bh - 1, y * bh / h);
+			const float* c2row = &c2b[static_cast<size_t>(sy) * bw];
+			const float* s2row = &s2b[static_cast<size_t>(sy) * bw];
+			float* oc2_row     = &out.oc2.data[static_cast<size_t>(y) * w];
+			float* os2_row     = &out.os2.data[static_cast<size_t>(y) * w];
+			for (int x = 0; x < w; ++x)
+			{
+				const int sx = std::min(bw - 1, x * bw / w);
+				oc2_row[x]   = c2row[sx];
+				os2_row[x]   = s2row[sx];
+			}
+		}
+		return out;
+	}
+
+	choose_fingerprint::zncc_match choose_fingerprint::feature_zncc_best(const gradient_set& target, const gradient_set& tmpl, const double* weights, int feature_count) const
+	{
+		// Mirrors the prototype's ncc_map + peak_quality: fuse per-feature ZNCC
+		// over every sliding window, then collect the top peaks (8px-radius
+		// uniqueness like the prototype's PEAK_RADIUS=5 on the down4 grid),
+		// returning top1/top2/top5/top10 statistics for the quality formula.
+		zncc_match best{};
+		if (feature_count <= 0 || tmpl.gx.w <= 0 || tmpl.gx.w >= target.gx.w || tmpl.gx.h >= target.gx.h)
+		{
+			return best;
+		}
+		const feature_map* tmaps[6] = {&target.gray, &target.gx, &target.gy, &target.mag, &target.oc2, &target.os2};
+		const feature_map* cmaps[6] = {&tmpl.gray, &tmpl.gx, &tmpl.gy, &tmpl.mag, &tmpl.oc2, &tmpl.os2};
+		const int nf                = std::min(feature_count, 6);
+		const int cw                = tmpl.gx.w;
+		const int ch                = tmpl.gx.h;
+		const int n                 = cw * ch;
+		const int tw                = target.gx.w;
+		const int th                = target.gx.h;
+		// Template statistics per feature.
+		double csum[6]{}, csum2[6]{};
+		for (int k = 0; k < nf; ++k)
+		{
+			const float* cdata = cmaps[k]->data.data();
+			double s = 0.0, s2 = 0.0;
+			for (int i = 0; i < n; ++i)
+			{
+				const double v = cdata[i];
+				s += v;
+				s2 += v * v;
+			}
+			csum[k]  = s;
+			csum2[k] = s2;
+		}
+		// Integral images of target feature maps.
+		std::vector<double> ii[6];
+		std::vector<double> ii2[6];
+		for (int k = 0; k < nf; ++k)
+		{
+			ii[k].assign(static_cast<size_t>(tw + 1) * (th + 1), 0.0);
+			ii2[k].assign(static_cast<size_t>(tw + 1) * (th + 1), 0.0);
+			const float* tdata = tmaps[k]->data.data();
+			for (int y = 0; y < th; ++y)
+			{
+				double run = 0.0, run2 = 0.0;
+				const double* ip  = &ii[k][static_cast<size_t>(y) * (tw + 1)];
+				double* ic        = &ii[k][static_cast<size_t>(y + 1) * (tw + 1)];
+				const double* i2p = &ii2[k][static_cast<size_t>(y) * (tw + 1)];
+				double* i2c       = &ii2[k][static_cast<size_t>(y + 1) * (tw + 1)];
+				for (int x = 0; x < tw; ++x)
+				{
+					const double v = tdata[static_cast<size_t>(y) * tw + x];
+					run += v;
+					run2 += v * v;
+					ic[x + 1]  = ip[x + 1] + run;
+					i2c[x + 1] = i2p[x + 1] + run2;
+				}
+			}
+		}
+		// Two-phase sliding-window ZNCC (prototype ncc_map semantics, but
+		// restructured for speed): a stride-4 fused-score grid covers the full
+		// search area, then only the 5px-radius neighborhoods of the top-8
+		// coarse seeds are recomputed at full resolution. The merged score map
+		// feeds the same peak statistics as the prototype.
+		const int sw = tw - cw + 1;
+		const int sh = th - ch + 1;
+		if (sw <= 0 || sh <= 0 || static_cast<size_t>(sw) * sh > 4'000'000)
+		{
+			return best;
+		}
+		std::vector<float> scores(static_cast<size_t>(sw) * sh, -2.0f);
+		const auto score_window = [&](int y0, int x0) -> float {
+			double fused   = 0.0;
+			bool valid_any = false;
+			for (int k = 0; k < nf; ++k)
+			{
+				const double* ip    = &ii[k][static_cast<size_t>(y0) * (tw + 1)];
+				const double* i2p   = &ii2[k][static_cast<size_t>(y0) * (tw + 1)];
+				const double* ib    = &ii[k][static_cast<size_t>(y0 + ch) * (tw + 1)];
+				const double* i2b   = &ii2[k][static_cast<size_t>(y0 + ch) * (tw + 1)];
+				const double sum_i  = ib[x0 + cw] - ib[x0] - ip[x0 + cw] + ip[x0];
+				const double sum_i2 = i2b[x0 + cw] - i2b[x0] - i2p[x0 + cw] + i2p[x0];
+				const double var_i  = sum_i2 - sum_i * sum_i / n;
+				const double var_t  = csum2[k] - csum[k] * csum[k] / n;
+				if (var_i <= 1e-6 || var_t <= 1e-6)
+				{
+					continue;
+				}
+				const float* tdata = tmaps[k]->data.data();
+				const float* cdata = cmaps[k]->data.data();
+				double corr        = 0.0;
+				for (int y = 0; y < ch; ++y)
+				{
+					const float* trow = &tdata[static_cast<size_t>(y0 + y) * tw + x0];
+					const float* crow = &cdata[static_cast<size_t>(y) * cw];
+					for (int x = 0; x < cw; ++x)
+					{
+						corr += static_cast<double>(trow[x]) * crow[x];
+					}
+				}
+				const double num = corr - sum_i * csum[k] / n;
+				const double zn  = num / std::sqrt(var_i * var_t);
+				fused += weights[k] * zn;
+				valid_any = true;
+			}
+			return valid_any ? static_cast<float>(fused) : -2.0f;
+		};
+		// Coarse grid pass (stride 4) + seed collection with 5px uniqueness.
+		constexpr int cstep     = 4;
+		constexpr int radius    = 5;
+		constexpr int kRadiusSq = radius * radius;
+		const int grid_w        = (sw - 1) / cstep + 1;
+		const int grid_h        = (sh - 1) / cstep + 1;
+		std::vector<std::uint8_t> taken(static_cast<size_t>(grid_h) * grid_w, 0);
+		struct Seed
+		{
+			int x;
+			int y;
+		};
+		std::vector<Seed> seeds;
+		seeds.reserve(8);
+		for (int y0 = 0; y0 < sh; y0 += cstep)
+		{
+			for (int x0 = 0; x0 < sw; x0 += cstep)
+			{
+				scores[static_cast<size_t>(y0) * sw + x0] = score_window(y0, x0);
+			}
+		}
+		for (int iter = 0; iter < 8; ++iter)
+		{
+			int by = -1, bx = -1;
+			float bv = -2.0f;
+			for (int y0 = 0, yg = 0; y0 < sh; y0 += cstep, ++yg)
+			{
+				const std::uint8_t* trow = &taken[static_cast<size_t>(yg) * grid_w];
+				const float* srow        = &scores[static_cast<size_t>(y0) * sw];
+				for (int x0 = 0, xg = 0; x0 < sw; x0 += cstep, ++xg)
+				{
+					if (!trow[xg] && srow[x0] > bv)
+					{
+						bv = srow[x0];
+						bx = x0;
+						by = y0;
+					}
+				}
+			}
+			if (by < 0 || bv < -1.5)
+			{
+				break;
+			}
+			seeds.push_back({bx, by});
+			const int sx0 = std::max(0, bx - radius);
+			const int sx1 = std::min(sw - 1, bx + radius);
+			const int sy0 = std::max(0, by - radius);
+			const int sy1 = std::min(sh - 1, by + radius);
+			for (int y = sy0; y <= sy1; ++y)
+			{
+				const int dy = y - by;
+				int xl       = radius;
+				while (xl >= 0 && (xl * xl + dy * dy) > kRadiusSq)
+				{
+					--xl;
+				}
+				const int xl2 = std::max(0, bx - xl);
+				const int xr2 = std::min(sw - 1, bx + xl);
+				for (int x = xl2; x <= xr2; ++x)
+				{
+					taken[static_cast<size_t>(y / cstep) * grid_w + x / cstep] = 1;
+				}
+			}
+		}
+		// Refine pass: exact full-resolution scores in each seed neighborhood.
+		for (const Seed& s : seeds)
+		{
+			const int rx0 = std::max(0, s.x - radius);
+			const int rx1 = std::min(sw - 1, s.x + radius);
+			const int ry0 = std::max(0, s.y - radius);
+			const int ry1 = std::min(sh - 1, s.y + radius);
+			for (int y0 = ry0; y0 <= ry1; ++y0)
+			{
+				for (int x0 = rx0; x0 <= rx1; ++x0)
+				{
+					scores[static_cast<size_t>(y0) * sw + x0] = score_window(y0, x0);
+				}
+			}
+		}
+		// Peak collection with 5px-radius uniqueness (prototype PEAK_RADIUS).
+		struct Peak
+		{
+			double v;
+			int x;
+			int y;
+		};
+		std::vector<Peak> peaks;
+		peaks.reserve(10);
+		std::vector<std::uint8_t> taken2(static_cast<size_t>(sw) * sh, 0);
+		for (int iter = 0; iter < 10; ++iter)
+		{
+			int by = -1, bx = -1;
+			float bv = -2.0f;
+			for (int y = 0; y < sh; ++y)
+			{
+				const float* row         = &scores[static_cast<size_t>(y) * sw];
+				const std::uint8_t* trow = &taken2[static_cast<size_t>(y) * sw];
+				for (int x = 0; x < sw; ++x)
+				{
+					if (!trow[x] && row[x] > bv)
+					{
+						bv = row[x];
+						bx = x;
+						by = y;
+					}
+				}
+			}
+			if (by < 0 || bv < -1.5)
+			{
+				break;
+			}
+			peaks.push_back({bv, bx, by});
+			// Mask the 5px-radius neighborhood.
+			const int x0 = std::max(0, bx - radius);
+			const int x1 = std::min(sw - 1, bx + radius);
+			const int y0 = std::max(0, by - radius);
+			const int y1 = std::min(sh - 1, by + radius);
+			for (int y = y0; y <= y1; ++y)
+			{
+				const int dy       = y - by;
+				std::uint8_t* trow = &taken2[static_cast<size_t>(y) * sw];
+				int xl             = radius;
+				while (xl >= 0 && (xl * xl + dy * dy) > kRadiusSq)
+				{
+					--xl;
+				}
+				const int xl2 = std::max(0, bx - xl);
+				const int xr2 = std::min(sw - 1, bx + xl);
+				for (int x = xl2; x <= xr2; ++x)
+				{
+					trow[x] = 1;
+				}
+			}
+		}
+		if (peaks.empty())
+		{
+			return best;
+		}
+		best.score = peaks[0].v;
+		best.x     = peaks[0].x;
+		best.y     = peaks[0].y;
+		best.w     = cw;
+		best.h     = ch;
+		if (peaks.size() >= 2)
+		{
+			best.second = peaks[1].v;
+		}
+		int cnt5  = 0;
+		int cnt10 = 0;
+		double s5 = 0.0, s10 = 0.0;
+		for (const Peak& p : peaks)
+		{
+			if (cnt10 < 10)
+			{
+				s10
+					+= p.v;
+					++cnt10;
+			}
+			if (cnt5 < 5)
+			{
+				s5 += p.v;
+				++cnt5;
+			}
+		}
+		best.top5   = cnt5 ? s5 / cnt5 : best.score;
+		best.top10  = cnt10 ? s10 / cnt10 : best.score;
+		best.unique = (peaks.size() >= 2) ? peaks[0].v - peaks[1].v : 0.0;
+		return best;
+	}
+
 	double choose_fingerprint::match_score(const binary_mask& target, const binary_mask& component, double scale, int* match_x, int* match_y, int* match_w, int* match_h, double* overlap_out) const
 	{
 		if (target.w <= 0 || target.h <= 0 || component.w <= 0 || component.h <= 0)
@@ -994,9 +1449,9 @@ namespace cbr::activities
 
 		// Target and component are sampled with the same stride so the statistics
 		// stay consistent.
-		double best = -1.0;
-		int best_x0 = 0;
-		int best_y0 = 0;
+		double best           = -1.0;
+		int best_x0           = 0;
+		int best_y0           = 0;
 		long long best_tcross = 0;
 		for (int y0 = 0; y0 + sh <= target.h; y0 += integral_step)
 		{
@@ -1027,10 +1482,12 @@ namespace cbr::activities
 				const double score = dot / std::sqrt(tvar * cvar);
 				if (score > best)
 				{
-					best        = score;
-					best_x0     = x0;
-					best_y0     = y0;
-					best_tcross = tcross;
+					best = score;
+					best_x0
+						= x0;
+						best_y0
+							= y0;
+							best_tcross = tcross;
 				}
 			}
 		}
@@ -1126,43 +1583,111 @@ namespace cbr::activities
 			m_match_boxes = {};
 			return false;
 		}
-		const binary_mask tmask = downsample_mask(raw_mask);
-		const double rx         = static_cast<double>(raw_mask.w) / tmask.w;
-		const double ry         = static_cast<double>(raw_mask.h) / tmask.h;
-		std::array<double, option_count> scores{};
-		std::array<double, option_count> overlaps{}; // re-ranks low-confidence reads which NCC cannot separate
+		// Feature matching mirrors the current prototype (7/7 on the offline
+		// set): each candidate is scaled independently and scored against the
+		// downsampled target. Features are gray/gx/gy/mag plus the orientation
+		// field oc2/os2 (2x2 block of cos(2θ)/sin(2θ)), fused by weighted ZNCC
+		// over every sliding window; the scale maximizing the peak-quality
+		// formula (0.55*top1+0.15*top5+0.05*top10+0.25*sharpness) wins.
+		// static: addressable from the worker lambdas without capture.
+		static constexpr double kFeatW[6]      = {0.20, 0.15, 0.15, 0.15, 1.50, 1.50}; // gray gx gy mag oc2 os2
+		static constexpr int kDown             = 4;
+		static constexpr int kFeatCount        = 6;
+		static constexpr double match_scales[] = {1.0, 1.15, 1.3, 1.45};
+
+		const gray_patch tgray = grayscale_roi(f, target);
+		if (tgray.w <= 0 || tgray.h <= 0)
+		{
+			m_cache_valid = false;
+			m_match_boxes = {};
+			return false;
+		}
+		const gray_patch tds = downsample_gray_mean(tgray, kDown);
+		if (tds.w <= 0 || tds.h <= 0)
+		{
+			m_cache_valid = false;
+			m_match_boxes = {};
+			return false;
+		}
+		const gradient_set tfeats = compute_gradients(tds);
+
+		std::vector<gray_patch> cgray_ds;
+		cgray_ds.reserve(option_count);
 		for (int i = 0; i < option_count && i < static_cast<int>(boxes.size()); ++i)
 		{
-			const common::rect croi = inset_rect(boxes[i], slot_inset_fraction);
-			binary_mask cmask       = binarize_roi(f, croi, true);
-			trim_mask(cmask);
-			cmask = downsample_mask(cmask);
-			trim_mask(cmask);
-			double best         = -1.0;
-			double best_overlap = -1.0;
-			int best_x = 0, best_y = 0, best_w = 0, best_h = 0;
-			for (const double s : match_scales)
+			cgray_ds.push_back(downsample_gray_mean(grayscale_roi(f, boxes[i]), kDown));
+		}
+
+		std::array<double, option_count> scores{};
+		std::array<double, option_count> overlaps{}; // re-ranks low-confidence reads which NCC cannot separate
+		std::array<int, option_count> best_x{}, best_y{}, best_w{}, best_h{};
+		{
+			struct slot_result
 			{
-				int mx = 0, my = 0, mw = 0, mh = 0;
-				double ov       = -1.0;
-				const double sc = match_score(tmask, cmask, s, &mx, &my, &mw, &mh, &ov);
-				if (sc > best)
+				double q = 0.0;
+				int x    = 0;
+				int y    = 0;
+				int w    = 0;
+				int h    = 0;
+			};
+			// One task per (slot, scale) pair: 8 slots x 4 scales run fully in
+			// parallel, so a cache-miss read costs a single matching pass.
+			std::vector<std::future<slot_result>> futures;
+			const int scale_count = static_cast<int>(sizeof(match_scales) / sizeof(match_scales[0]));
+			futures.reserve(static_cast<size_t>(option_count) * scale_count);
+			for (int i = 0; i < option_count && i < static_cast<int>(cgray_ds.size()); ++i)
+			{
+				for (int si = 0; si < scale_count; ++si)
 				{
-					best         = sc;
-					best_overlap = ov;
-					best_x       = mx;
-					best_y       = my;
-					best_w       = mw;
-					best_h       = mh;
+					futures.push_back(std::async(std::launch::async, [this, i, si, &cgray_ds, &tds, &tfeats]() -> slot_result {
+						slot_result r;
+						const double s = match_scales[si];
+						const int sw   = std::max(2, static_cast<int>(std::lround(cgray_ds[i].w * s)));
+						const int sh   = std::max(2, static_cast<int>(std::lround(cgray_ds[i].h * s)));
+						if (sw >= tds.w || sh >= tds.h)
+						{
+							return r;
+						}
+						const gray_patch cscaled  = resize_gray_nearest(cgray_ds[i], sw, sh);
+						const gradient_set cfeats = compute_gradients(cscaled);
+						const zncc_match m        = feature_zncc_best(tfeats, cfeats, kFeatW, kFeatCount);
+						if (m.score < -1.5)
+						{
+							return r;
+						}
+						const double sharp = (m.second > -1.5) ? (m.score - m.second) : 0.0;
+						r.q                = 0.55 * m.score + 0.15 * m.top5 + 0.05 * m.top10 + 0.25 * sharp;
+						r                  = {r.q, m.x, m.y, m.w, m.h};
+						return r;
+					}));
 				}
 			}
-			scores[i]   = best;
-			overlaps[i] = best_overlap;
-			if (best_w > 0 && best_h > 0)
+			for (int i = 0; i < option_count && i < static_cast<int>(cgray_ds.size()); ++i)
 			{
-				const int raw_x = std::min(raw_mask.w - 1, static_cast<int>(std::lround(best_x * rx)));
-				const int raw_y = std::min(raw_mask.h - 1, static_cast<int>(std::lround(best_y * ry)));
-				m_match_boxes[i] = common::rect{troi.x + raw_x, troi.y + raw_y, std::max(1, static_cast<int>(std::lround(best_w * rx))), std::max(1, static_cast<int>(std::lround(best_h * ry)))};
+				double best_q = -1e300;
+				slot_result best;
+				for (int si = 0; si < scale_count; ++si)
+				{
+					const slot_result r = futures[static_cast<size_t>(i) * scale_count + si].get();
+					if (r.q > best_q)
+					{
+						best_q = r.q;
+						best   = r;
+					}
+				}
+				scores[i] = best_q > -1e299 ? best_q : 0.0;
+				best_x[i] = best.x;
+				best_y[i] = best.y;
+				best_w[i] = best.w;
+				best_h[i] = best.h;
+			}
+		}
+		for (int i = 0; i < option_count; ++i)
+		{
+			overlaps[i] = -1.0;
+			if (best_w[i] > 0 && best_h[i] > 0)
+			{
+				m_match_boxes[i] = common::rect{target.x + best_x[i] * kDown, target.y + best_y[i] * kDown, std::max(1, best_w[i] * kDown), std::max(1, best_h[i] * kDown)};
 			}
 			else
 			{
@@ -1394,10 +1919,12 @@ namespace cbr::activities
 			const int sy1             = std::min(f.height, box.bottom() - inset);
 			std::int64_t weighted     = 0;
 			std::int64_t total_weight = 0;
-			for (int y = sy0; y < sy1; ++y)
+			// Strided sampling keeps the weighted-mean estimator unbiased while
+			// cutting this per-frame scan to a quarter of the pixels.
+			for (int y = sy0; y < sy1; y += 2)
 			{
 				const std::uint32_t* row = &f.bgra[y * f.width];
-				for (int x = sx0; x < sx1; ++x)
+				for (int x = sx0; x < sx1; x += 2)
 				{
 					const int weight = gradient_at(f, x, y);
 					weighted += static_cast<std::int64_t>(common::gray_of(row[x])) * weight;
@@ -1692,13 +2219,24 @@ namespace cbr::activities
 		}
 		common::rect target;
 		std::vector<common::rect> boxes;
-		if (!detect_rois(f, m_layout, target, boxes))
+		// The component grid is static UI; re-deriving it every frame is wasted
+		// work. Full rescan only on layout-gate frames (or when no cache exists);
+		// a real page change flips the layout gate and rescans next gate frame.
+		if (m_layout_gate_counter == 0 || m_target.w <= 0)
 		{
-			clear_answer_cache();
-			// Force a full-frame gate next frame so a vanished page is confirmed
-			// quickly instead of after the throttled interval.
-			m_layout_gate_counter = layout_check_interval_frames;
-			return;
+			if (!detect_rois(f, m_layout, target, boxes))
+			{
+				clear_answer_cache();
+				// Force a full-frame gate next frame so a vanished page is confirmed
+				// quickly instead of after the throttled interval.
+				m_layout_gate_counter = layout_check_interval_frames;
+				return;
+			}
+		}
+		else
+		{
+			target = m_target;
+			boxes  = m_boxes;
 		}
 		// Tolerate 1-2px cursor-highlight jitter so a moving cursor never cancels
 		// the input queue mid-round; a real page change moves the geometry more.
@@ -2295,6 +2833,7 @@ namespace cbr::activities
 					continue;
 				}
 			}
+			const auto t_cap0 = std::chrono::steady_clock::now();
 			if (!m_capture || !m_capture->capture_frame(f))
 			{
 				++m_lost_frames;
@@ -2305,11 +2844,13 @@ namespace cbr::activities
 				Sleep(frame_delay_ms);
 				continue;
 			}
-			m_scale = analysis_scale(f);
+			m_scale           = analysis_scale(f);
+			const auto t_anl0 = std::chrono::steady_clock::now();
 			analyze_frame(f);
 #ifndef NDEBUG
 			maybe_dump_frame(f);
 #endif
+			const auto t_ovl0 = std::chrono::steady_clock::now();
 			if (m_success_visible)
 			{
 				m_completed_any_level = true;
@@ -2325,6 +2866,15 @@ namespace cbr::activities
 			// else: page lost this frame; the miss is counted at the loop head
 			// on the next iteration.
 			publish_overlay(f);
+			const auto t_end = std::chrono::steady_clock::now();
+			if (m_log && (m_frame_count % 15) == 0)
+			{
+				m_log->logf("choose: frame %d: cap=%lldms anl=%lldms ovl=%lldms",
+				    m_frame_count,
+				    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_anl0 - t_cap0).count()),
+				    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_ovl0 - t_anl0).count()),
+				    static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(t_end - t_ovl0).count()));
+			}
 			Sleep(frame_delay_ms);
 		}
 		hide_overlay();

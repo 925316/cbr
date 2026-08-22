@@ -15,8 +15,8 @@ namespace cbr::core
 	namespace
 	{
 		constexpr std::uint64_t detection_timeout_ms = 20000;
-		constexpr DWORD poll_interval_ms     = 250;
-		constexpr int window_miss_limit      = 10;
+		constexpr DWORD poll_interval_ms             = 250;
+		constexpr int window_miss_limit              = 10;
 
 		void log_worker(core::logger* log, const char* text)
 		{
@@ -87,7 +87,7 @@ namespace cbr::core
 		log_worker(m_log, "session: detect");
 
 		const std::uint64_t start_tick = core::monotonic_now_ms();
-		int window_miss        = 0;
+		int window_miss                = 0;
 
 		while (!m_runtime.stop_requested())
 		{

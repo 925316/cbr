@@ -27,17 +27,18 @@ namespace cbr
 {
 	namespace
 	{
-		std::FILE* g_crash_log = nullptr;
+		std::FILE* g_crash_log   = nullptr;
 		std::mutex g_crash_mutex;
-
-		void crash_capture_init()
-		{
-			g_crash_log = std::fopen("cbr_crash.log", "w");
-		}
 
 		void crash_write_stack(const char* reason)
 		{
 			std::lock_guard<std::mutex> lock(g_crash_mutex);
+			if (!g_crash_log)
+			{
+				// Created lazily on the first actual crash so normal runs leave no
+				// empty log file behind (Debug and Release alike).
+				g_crash_log = std::fopen("cbr_crash.log", "w");
+			}
 			std::FILE* file = g_crash_log;
 			if (!file)
 			{
@@ -214,7 +215,6 @@ namespace cbr
 
 	int run_application()
 	{
-		crash_capture_init();
 		_CrtSetReportHook2(_CRT_RPTHOOK_INSTALL, crash_crt_report_hook);
 		SetUnhandledExceptionFilter(crash_seh_filter);
 		std::set_terminate(crash_terminate_handler);
@@ -288,7 +288,7 @@ namespace cbr
 		});
 
 		std::uint64_t run_start_tick = 0;
-		bool timer_running          = false;
+		bool timer_running           = false;
 
 		MSG message{};
 		bool done               = false;

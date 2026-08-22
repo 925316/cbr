@@ -487,9 +487,9 @@ namespace cbr::activities
 			return false;
 		}
 		m_geometry_locked = true;
-		m_lock           = {f.screen_x, f.screen_y, f.to_screen_x, f.to_screen_y};
-		m_lock_frame_w   = f.width;
-		m_lock_frame_h   = f.height;
+		m_lock            = {f.screen_x, f.screen_y, f.to_screen_x, f.to_screen_y};
+		m_lock_frame_w    = f.width;
+		m_lock_frame_h    = f.height;
 		build_tracking_region(f);
 		return true;
 	}

@@ -63,5 +63,4 @@ namespace cbr::core
 		m_behavior.clear();
 		return text;
 	}
-
-	}
+}
