@@ -2,6 +2,8 @@
 #include "activities/common/input_simulator.hpp"
 #include "activities/flashing.hpp"
 #include "activities/slider.hpp"
+#include "activities/sort_fingerprint.hpp"
+#include "common.hpp"
 #include "core/activity_registry.hpp"
 #include "core/crash_handler.hpp"
 #include "core/dispatcher.hpp"
@@ -14,8 +16,6 @@
 #include "core/win32.hpp"
 #include "overlay/d3d11_device.hpp"
 #include "overlay/window_manager.hpp"
-
-#include "common.hpp"
 
 namespace cbr
 {
@@ -75,6 +75,7 @@ namespace cbr
 		registry_instance->add<activities::slider>(make_context());
 		registry_instance->add<activities::flashing>(make_context());
 		registry_instance->add<activities::choose_fingerprint>(make_context());
+		registry_instance->add<activities::sort_fingerprint>(make_context());
 		logger_instance->log("activities registered");
 
 		auto runner_instance = std::make_unique<core::session_runner>(*capture_instance,

@@ -1013,11 +1013,11 @@ namespace cbr::activities
 		const int w = src.w;
 		const int h = src.h;
 		auto alloc  = [&](int cw, int ch) {
-            feature_map m;
-            m.w = cw;
-            m.h = ch;
-            m.data.assign(static_cast<size_t>(cw) * ch, 0.0f);
-            return m;
+			feature_map m;
+			m.w = cw;
+			m.h = ch;
+			m.data.assign(static_cast<size_t>(cw) * ch, 0.0f);
+			return m;
 		};
 		out.gray = alloc(w, h);
 		out.gx   = alloc(w, h);
@@ -2676,10 +2676,10 @@ namespace cbr::activities
 			// wrong-but-selected, grey candidate, red match window.
 			std::vector<std::uint32_t> px = f.bgra;
 			const auto put_px             = [&](int x, int y, std::uint32_t c) {
-                if (x >= 0 && y >= 0 && x < f.width && y < f.height)
-                {
-                    px[static_cast<std::size_t>(y) * f.width + static_cast<std::size_t>(x)] = c;
-                }
+				if (x >= 0 && y >= 0 && x < f.width && y < f.height)
+				{
+					px[static_cast<std::size_t>(y) * f.width + static_cast<std::size_t>(x)] = c;
+				}
 			};
 			const auto draw_rect_marker = [&](const common::rect& r, std::uint32_t c, int thick) {
 				if (r.w <= 0 || r.h <= 0)

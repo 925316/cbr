@@ -325,13 +325,13 @@ namespace cbr::activities
 			std::sort(gaps.begin(), gaps.end());
 			const int median_gap = gaps.empty() ? 0 : gaps[gaps.size() / 2];
 			const int median_w   = [&bars]() {
-                std::vector<int> ws;
-                for (const common::rect& b : bars)
-                {
-                    ws.push_back(b.w);
-                }
-                std::sort(ws.begin(), ws.end());
-                return ws.empty() ? 0 : ws[ws.size() / 2];
+				std::vector<int> ws;
+				for (const common::rect& b : bars)
+				{
+					ws.push_back(b.w);
+				}
+				std::sort(ws.begin(), ws.end());
+				return ws.empty() ? 0 : ws[ws.size() / 2];
 			}();
 			const int left_step = m_slots.front().x1 - median_gap;
 			int left_x          = left_step - median_gap;
